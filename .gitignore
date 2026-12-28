@@ -19,6 +19,7 @@ bin/*
 result/
 temp/
 logs/
+data/
 *.log
 
 # 编辑器 / 系统

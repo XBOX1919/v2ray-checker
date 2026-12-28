@@ -12,7 +12,7 @@
 GET  /                           Web UI
 GET  /api/health                 服务存活 / 版本 / 已启动内核 PID
 GET  /api/status                 检测状态 + 日志（前端轮询，增量补齐日志）
-POST /api/check                  按订阅链接检测   {urls: [...], ...opts}
+POST /api/check                  按订阅检测   {urls: [...]} 或 {subscriptions: [{url, mode, proxy}]}
 POST /api/check_nodes            按节点 URI 检测  {nodes: [...] | "多行文本", ...opts}
 POST /api/stop                   停止当前任务
 GET  /api/results                最近一次结构化结果（未检测时 has_result=false）
@@ -21,6 +21,8 @@ GET  /api/result/<name>          下载结果文件
 POST /api/clear_results          清空结果文件 + 面板 + 日志（运行中拒绝）
 POST /api/clear_logs             仅清空日志
 POST /api/validate               节点格式检查（v2rayN / Xray 共享链接规范）
+GET  /api/subscriptions          订阅收藏（订阅链接 + 每条自己的拉取方式）
+POST /api/subscriptions          保存订阅收藏 {items, channel_node}
 GET  /api/kernels                可用内核清单（是否安装 / 版本 / 协议支持）
 POST /api/kernels/download       开始下载最新内核 {kind, version?, proxy?}
 GET  /api/kernels/download       当前下载任务进度
@@ -40,6 +42,7 @@ import base64
 import json
 import os
 import secrets
+import sys
 import time
 from collections import Counter
 from datetime import datetime
@@ -58,13 +61,14 @@ from flask import Flask, jsonify, render_template, request, send_file     # noqa
 from flask_socketio import SocketIO, emit                                 # noqa: E402
 
 from . import __version__, config                                         # noqa: E402
+from . import subscriptions as subs_store                                 # noqa: E402
 from .funnel import run_funnel                                            # noqa: E402
 from .kernels import (                                                    # noqa: E402
     KERNEL_INFO, KernelDownloadError, KernelNotFound, download_kernel,
     find_kernel, list_kernels,
 )
 from .kernel_probe import active_pids, cleanup_active_kernels, speed_test  # noqa: E402
-from .netutil import fetch_subscription, mask_url                         # noqa: E402
+from .netutil import FetchError, fetch_subscription, mask_url              # noqa: E402
 from .parsing import analyze_input, parse_subscription_checked            # noqa: E402
 from .pipeline import (                                                   # noqa: E402
     apply_scores, build_report, dedupe_nodes, dedupe_valid, to_plain_list, to_v2rayn_subscription,
@@ -467,27 +471,54 @@ def validate_input():
 
 @app.route("/api/check", methods=["POST"])
 def start_check():
-    data = request.get_json(silent=True) or {}
-    raw_urls = data.get("urls", [])
-    if isinstance(raw_urls, str):
-        raw_urls = raw_urls.splitlines()
-    if not isinstance(raw_urls, list):
-        return jsonify({"success": False, "message": "urls 格式错误"}), 400
+    """按订阅检测。两种请求体都支持：
 
-    urls: List[str] = []
-    for item in raw_urls:
-        u = str(item).strip()
-        if not u or u.startswith("#"):
-            continue
-        if len(u) > MAX_URL_LEN:
-            return jsonify({"success": False, "message": "订阅链接过长"}), 400
-        p = urlsplit(u)
-        if p.scheme not in ("http", "https") or not p.hostname:
-            return jsonify({"success": False, "message": f"订阅链接格式错误: {u[:60]}"}), 400
-        urls.append(u)
-    if not urls:
+    - ``{"urls": ["https://..."], "proxy": "http://127.0.0.1:10808"}``（旧格式：全部用同一个代理）
+    - ``{"subscriptions": [{"url": "...", "mode": "direct|proxy|node", "proxy": "..."}]}``
+      每条订阅用各自的拉取方式（直连 / 走代理 / 走已验证节点）。
+    """
+    data = request.get_json(silent=True) or {}
+
+    items: List[Dict[str, Any]] = []
+    raw_subs = data.get("subscriptions")
+    if isinstance(raw_subs, list) and raw_subs:
+        for i, sub in enumerate(raw_subs, 1):
+            if not isinstance(sub, dict):
+                return jsonify({"success": False, "message": f"第 {i} 条订阅格式错误"}), 400
+            url = str(sub.get("url") or "").strip()
+            err = _validate_sub_url(url)
+            if err:
+                return jsonify({"success": False, "message": f"第 {i} 条订阅：{err}"}), 400
+            mode = str(sub.get("mode") or "direct").strip().lower()
+            if mode not in subs_store.MODES:
+                return jsonify({"success": False, "message": f"第 {i} 条订阅拉取方式无效"}), 400
+            proxy = ""
+            if mode == "proxy":
+                raw_proxy = str(sub.get("proxy") or "").strip()
+                if raw_proxy and raw_proxy.lower() != "none":
+                    proxy = subs_store.normalize_proxy(raw_proxy)
+                    if not proxy:
+                        return jsonify({"success": False,
+                                        "message": f"第 {i} 条订阅代理地址格式错误"}), 400
+            items.append({"url": url, "mode": mode, "proxy": proxy})
+    else:
+        raw_urls = data.get("urls", [])
+        if isinstance(raw_urls, str):
+            raw_urls = raw_urls.splitlines()
+        if not isinstance(raw_urls, list):
+            return jsonify({"success": False, "message": "urls 格式错误"}), 400
+        for raw in raw_urls:
+            u = str(raw).strip()
+            if not u or u.startswith("#"):
+                continue
+            err = _validate_sub_url(u)
+            if err:
+                return jsonify({"success": False, "message": err}), 400
+            items.append({"url": u, "mode": "direct", "proxy": ""})
+
+    if not items:
         return jsonify({"success": False, "message": "请至少填写一个订阅链接"}), 400
-    if len(urls) > MAX_URLS:
+    if len(items) > MAX_URLS:
         return jsonify({"success": False, "message": f"订阅链接最多 {MAX_URLS} 个"}), 400
 
     try:
@@ -495,11 +526,26 @@ def start_check():
     except ValueError as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
 
+    # 旧格式（urls + 全局 proxy）：有代理就走代理，没代理直连
+    for it in items:
+        if it["mode"] == "direct" and not it.get("proxy") and opts.get("proxy") and not raw_subs:
+            it["mode"], it["proxy"] = "proxy", opts["proxy"]
+
     if not _try_begin_job():
         return jsonify({"success": False, "message": "已有检测任务在运行"}), 409
 
-    _gspawn(_run_by_url, urls, opts)
-    return jsonify({"success": True, "message": f"已开始检测 {len(urls)} 个订阅"})
+    _gspawn(_run_by_url, items, opts)
+    return jsonify({"success": True, "message": f"已开始检测 {len(items)} 个订阅"})
+
+
+def _validate_sub_url(u: str) -> str:
+    """校验订阅链接；合法返回空串，否则返回错误信息。"""
+    if len(u) > MAX_URL_LEN:
+        return "订阅链接过长"
+    p = urlsplit(u)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        return f"订阅链接格式错误: {u[:60]}"
+    return ""
 
 
 @app.route("/api/check_nodes", methods=["POST"])
@@ -573,6 +619,41 @@ def clear_results():
         "message": f"已清空 {deleted} 个结果文件",
         "deleted": deleted,
         "failed": [],
+    })
+
+
+# --------------------------------------------------------------------------
+# 订阅收藏（保存订阅链接与各自的拉取方式）
+# --------------------------------------------------------------------------
+
+
+@app.route("/api/subscriptions", methods=["GET"])
+def api_subscriptions_get():
+    store = subs_store.load_store()
+    return jsonify({
+        "success": True,
+        "items": store["items"],
+        "channel_node": store["channel_node"],
+        "modes": [{"value": m, "label": subs_store.MODE_LABELS[m]} for m in subs_store.MODES],
+    })
+
+
+@app.route("/api/subscriptions", methods=["POST"])
+def api_subscriptions_save():
+    """整份保存订阅收藏：{items: [...], channel_node: "节点 URI 或空"}。"""
+    data = request.get_json(silent=True) or {}
+    store, err = subs_store.normalize_store(data)
+    if store is None:
+        return jsonify({"success": False, "message": err or "订阅收藏格式错误"}), 400
+    try:
+        subs_store.save_store(store)
+    except OSError as exc:
+        return jsonify({"success": False, "message": f"保存失败：{exc}"}), 500
+    return jsonify({
+        "success": True,
+        "items": store["items"],
+        "channel_node": store["channel_node"],
+        "message": f"已保存 {len(store['items'])} 个订阅",
     })
 
 
@@ -681,34 +762,6 @@ def handle_connect():
 # --------------------------------------------------------------------------
 
 
-def _preflight(proxy: Optional[str]) -> bool:
-    """检测订阅拉取的前置条件：没有可用的外部代理时给出可照做的说明。"""
-    if not proxy:
-        add_log("🔍 未指定代理，将直接拉取订阅（仅适用于境内可达的订阅源）", "info")
-        return True
-
-    import urllib.request as _u
-    proxy = proxy.strip()
-    opener = _u.build_opener(_u.ProxyHandler({"http": proxy, "https": proxy}))
-    try:
-        req = _u.Request(
-            "https://www.gstatic.com/generate_204",
-            headers={"User-Agent": "Mozilla/5.0"},
-        )
-        with opener.open(req, timeout=8) as r:
-            code = r.status
-        add_log(f"✅ 拉取代理可用（{proxy} → HTTP {code}）", "success")
-        return True
-    except Exception as exc:
-        add_log(f"❌ 拉取代理不可用：{proxy}", "error")
-        add_log(f"   原因：{type(exc).__name__}: {str(exc)[:80]}", "error")
-        add_log("💡 解决办法：", "warning")
-        add_log("   a) 启动 v2rayN / Clash 等客户端，并填写它的本地 HTTP 端口", "warning")
-        add_log("   b) 改用「节点列表」直接粘贴节点 URI，全程不需要代理", "warning")
-        add_log("   c) 代理填 none 直连 —— 仅当订阅源在境内可访问", "warning")
-        return False
-
-
 def _record_parse_errors(errors: List[Dict[str, Any]], prefix: str = "") -> None:
     """把解析失败行聚合进本次任务的 parse_errors（最多保留前 200 条明细）。"""
     if not errors:
@@ -720,14 +773,45 @@ def _record_parse_errors(errors: List[Dict[str, Any]], prefix: str = "") -> None
         _job_parse_errors.append({"reason": reason, "count": count})
 
 
-def _collect(urls: List[str], proxy: Optional[str]) -> List:
+def _channel_kernel(opts: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """拉取通道（走已验证节点）用的内核：优先用户选择的内核，失败时自动回退。"""
+    try:
+        return find_kernel(opts.get("kernel", "auto"))
+    except KernelNotFound:
+        return None
+
+
+def _fetch_one(item: Dict[str, Any], opts: Dict[str, Any],
+               store: Dict[str, Any], kernel: Optional[Dict[str, Any]]) -> str:
+    """按订阅自己的拉取方式取回订阅内容。"""
+    url = item["url"]
+    mode = item.get("mode") or "direct"
+    if mode == "node":
+        content, used = subs_store.fetch_with_channel(
+            url, store, RESULT_DIR, kernel=kernel, timeout=25.0)
+        add_log(f"   ↳ 已通过验证节点拉取（{used}）", "info")
+        return content
+    proxy = None
+    if mode == "proxy":
+        proxy = item.get("proxy") or opts.get("proxy")
+    return fetch_subscription(url, proxy=proxy)
+
+
+def _collect(items: List[Dict[str, Any]], opts: Dict[str, Any]) -> List:
+    """逐条拉取订阅并解析节点。每条订阅按自己的「直连 / 走代理 / 走已验证节点」拉取。"""
     nodes = []
-    for u in urls:
+    need_channel = any((it.get("mode") or "direct") == "node" for it in items)
+    store = subs_store.load_store() if need_channel else {"items": [], "channel_node": ""}
+    kernel = _channel_kernel(opts) if need_channel else None
+    for it in items:
         if _stop_flag.ready():
             break
-        add_log(f"📥 拉取订阅 {mask_url(u)}", "info")
+        url = it["url"]
+        mode = it.get("mode") or "direct"
+        label = subs_store.MODE_LABELS.get(mode, mode)
+        add_log(f"📥 拉取订阅 {mask_url(url)}（{label}）", "info")
         try:
-            content = fetch_subscription(u, proxy=proxy)
+            content = _fetch_one(it, opts, store, kernel)
             got, errors, _stats = parse_subscription_checked(content)
             _record_parse_errors(errors)
             msg = f"✅ 解析 {len(got)} 个节点"
@@ -735,8 +819,10 @@ def _collect(urls: List[str], proxy: Optional[str]) -> List:
                 msg += f"（{len(errors)} 行无法解析）"
             add_log(msg, "success")
             nodes.extend(got)
-        except Exception as exc:
+        except FetchError as exc:
             add_log(f"❌ 订阅失败：{str(exc)[:240]}", "error")
+        except Exception as exc:
+            add_log(f"❌ 订阅失败：{type(exc).__name__}: {str(exc)[:200]}", "error")
     return nodes
 
 
@@ -887,17 +973,12 @@ def _finalize(nodes: List, kernel_info: Dict[str, Any], opts: Dict[str, Any],
     socketio.emit("results", last_result)
 
 
-def _run_by_url(urls: List[str], opts: Dict[str, Any]) -> None:
+def _run_by_url(items: List[Dict[str, Any]], opts: Dict[str, Any]) -> None:
     reset_status()
     add_log("🚀 开始订阅检测（真实内核验证）", "success")
     push_status(kernel_selected=opts.get("kernel", "auto"))
 
-    if not _preflight(opts.get("proxy")):
-        _abort_job("订阅拉取前置检查未通过，任务结束",
-                   detail="拉取代理不可用，请查看日志提示")
-        return
-
-    nodes = _collect(urls, opts.get("proxy"))
+    nodes = _collect(items, opts)
     if not nodes:
         _abort_job("未取到任何节点", detail="未取到任何节点（订阅拉取失败或内容为空）")
         return
@@ -1078,12 +1159,74 @@ def _execute_inner(nodes: List, opts: Dict[str, Any], mode: str) -> None:
 # --------------------------------------------------------------------------
 
 
+# --------------------------------------------------------------------------
+# 退出清理：关闭控制台窗口 / Ctrl+C / 系统关机 时回收内核，不留残留
+# --------------------------------------------------------------------------
+
+_ctrl_handler_ref = None      # 保持引用，避免回调被 GC
+
+
+def install_exit_handlers() -> None:
+    """注册进程退出钩子。
+
+    Windows：SetConsoleCtrlHandler 捕获 CTRL_CLOSE_EVENT（关闭 cmd 窗口）、
+    CTRL_C_EVENT、CTRL_BREAK_EVENT、CTRL_SHUTDOWN_EVENT → 结束登记的内核后立即退出。
+    另外内核进程都挂在带 KILL_ON_JOB_CLOSE 的作业对象上（见 kernel_probe），
+    所以即使本进程被强杀，内核也会跟着结束。
+    """
+    global _ctrl_handler_ref
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            HANDLER = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+
+            def _on_ctrl(ctrl_type: int) -> bool:   # noqa: ARG001
+                try:
+                    cleanup_active_kernels()
+                except Exception:
+                    pass
+                os._exit(0)
+
+            _ctrl_handler_ref = HANDLER(_on_ctrl)
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(_ctrl_handler_ref, True)
+            return
+        except Exception:
+            pass
+    try:
+        import signal
+
+        def _on_signal(signum, frame):            # noqa: ARG001
+            try:
+                cleanup_active_kernels()
+            except Exception:
+                pass
+            os._exit(0)
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                signal.signal(sig, _on_signal)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def main() -> int:
+    install_exit_handlers()
     print(f"v2ray-checker {__version__} 节点检测服务")
     print(f"访问地址: http://localhost:{PORT}/")
     print(f"结果目录: {RESULT_DIR}")
     print(f"内核目录: {config.BIN_DIR}")
-    socketio.run(app, host=HOST, port=PORT, debug=False)
+    try:
+        socketio.run(app, host=HOST, port=PORT, debug=False)
+    finally:
+        # 正常退出路径：确保内核都被回收（异常/被关闭窗口时由上面的钩子处理）
+        try:
+            cleanup_active_kernels()
+        except Exception:
+            pass
     return 0
 
 

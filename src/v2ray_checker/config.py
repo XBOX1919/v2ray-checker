@@ -6,6 +6,7 @@
     V2CHECKER_RESULT_DIR  结果目录（默认 <项目根>/result）
     V2CHECKER_TEMP_DIR    临时目录（默认 <项目根>/temp）
     V2CHECKER_LOG_DIR     日志目录（默认 <项目根>/logs）
+    V2CHECKER_DATA_DIR    本地数据目录（默认 <项目根>/data，保存订阅收藏等）
     V2CHECKER_HOST        监听地址（默认 127.0.0.1）
     V2CHECKER_PORT        监听端口（默认 5000）
 """
@@ -15,7 +16,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-__version__ = "3.0.1"
+__version__ = "3.1.0"
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -38,6 +39,7 @@ BIN_DIR = _env_path("V2CHECKER_BIN_DIR", PROJECT_ROOT / "bin")
 RESULT_DIR = _env_path("V2CHECKER_RESULT_DIR", PROJECT_ROOT / "result")
 TEMP_DIR = _env_path("V2CHECKER_TEMP_DIR", PROJECT_ROOT / "temp")
 LOG_DIR = _env_path("V2CHECKER_LOG_DIR", PROJECT_ROOT / "logs")
+DATA_DIR = _env_path("V2CHECKER_DATA_DIR", PROJECT_ROOT / "data")
 
 # 外部服务地址（仅用于下载内核；可在测试中替换）
 GITHUB_API = os.environ.get("V2CHECKER_GITHUB_API", "https://api.github.com").rstrip("/")

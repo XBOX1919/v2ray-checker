@@ -27,6 +27,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -111,6 +112,87 @@ def stop_all_kernels(grace: float = 1.5) -> int:
     return count
 
 
+# --------------------------------------------------------------------------
+# Windows 作业对象：服务进程退出（包括被强杀）时内核随之结束，不留残留
+# --------------------------------------------------------------------------
+
+_JOB_HANDLE: Optional[int] = None
+_JOB_TRIED = False
+
+
+def _kernel_job() -> Optional[int]:
+    """创建带 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 的作业对象（仅 Windows）。"""
+    global _JOB_HANDLE, _JOB_TRIED
+    if _JOB_TRIED:
+        return _JOB_HANDLE
+    _JOB_TRIED = True
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.windll.kernel32
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+
+        class _Basic(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class _Io(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+        class _Extended(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _Basic),
+                ("IoInfo", _Io),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        info = _Extended()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok = k32.SetInformationJobObject(
+            wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info))
+        if not ok:
+            k32.CloseHandle(wintypes.HANDLE(job))
+            return None
+        _JOB_HANDLE = int(job)
+        return _JOB_HANDLE
+    except Exception:
+        return None
+
+
+def _assign_to_job(proc: subprocess.Popen) -> None:
+    job = _kernel_job()
+    if not job:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        ctypes.windll.kernel32.AssignProcessToJobObject(
+            wintypes.HANDLE(job), wintypes.HANDLE(int(proc._handle)))
+    except Exception:
+        pass
+
+
 def _spawn_kernel(cmd: List[str], stdout: Any, env: Dict[str, str]) -> subprocess.Popen:
     proc = subprocess.Popen(
         cmd,
@@ -120,6 +202,7 @@ def _spawn_kernel(cmd: List[str], stdout: Any, env: Dict[str, str]) -> subproces
         env=env,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
+    _assign_to_job(proc)
     _ACTIVE_PROCS[proc.pid] = proc
     return proc
 

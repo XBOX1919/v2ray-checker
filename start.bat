@@ -14,10 +14,14 @@ if not exist "%PYEXE%" (
     exit /b 1
 )
 
-rem -- launch the service (detached) and show Chinese messages from Python
+rem -- Service runs in this window. Close this window (or press Ctrl+C) to stop
+rem    the service; its kernel processes and the listening port are released.
 "%PYEXE%" -m v2ray_checker.launcher
 set "RC=%ERRORLEVEL%"
-echo.
-pause
+if not "%RC%"=="0" (
+    echo.
+    echo [ERROR] Service exited with code %RC%.
+    pause
+)
 popd
 exit /b %RC%

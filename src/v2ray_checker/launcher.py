@@ -1,19 +1,18 @@
-"""后台启动 / 停止 Web 服务（start.bat / stop.bat 的 Python 实现）。
+"""启动 / 停止 Web 服务（start.bat / stop.bat 的 Python 实现）。
 
-为什么把逻辑放在 Python 里
---------------------------
-1. 直接 `python -m v2ray_checker` 跑在批处理窗口里时：窗口一关，服务就停。
-   这里用 ``subprocess.DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`` 创建独立进程，
-   不依赖 wmic / PowerShell（它们在受限环境里会被安全策略拦截）。
-2. Windows 批处理在 UTF-8 代码页下输出中文并不可靠（cmd.exe 解析多字节字符有已知缺陷），
-   所以所有中文提示都由 Python 打印（Python 3.6+ 直接走 Windows 控制台 Unicode API）。
-3. 停止服务优先调用本工具自己的 ``/api/shutdown``（只结束本工具登记的内核），
-   只有服务没响应时才按端口查找 PID 兜底。
-
-用法::
-
-    python -m v2ray_checker.launcher            # 启动（后台独立进程 + 等待就绪 + 打开浏览器）
-    python -m v2ray_checker.launcher --stop     # 停止
+设计（v3.1）
+------------
+- ``start.bat`` 调 ``python -m v2ray_checker.launcher``：
+  服务作为**子进程**运行在当前控制台窗口里，并等待它退出。
+  **关闭这个 cmd 窗口 = 服务收到 CTRL_CLOSE_EVENT → 结束登记的内核 → 进程退出 → 端口释放**；
+  另外内核进程都挂在带 KILL_ON_JOB_CLOSE 的作业对象上，即使服务被强杀也不会残留内核。
+- ``stop.bat`` 调 ``python -m v2ray_checker.launcher --stop``：先调用服务自己的
+  ``/api/shutdown``（只结束本工具登记的内核），失败才按端口查 PID 兜底。
+- 打开页面：严格走 Windows「默认应用」；如果默认浏览器是 Chrome++ 便携版
+  （同目录有 version.dll / chrome++.ini，例如便携版 Helium）——这类浏览器被系统关联
+  拉起时会自己崩溃（0x80000003 弹框）——则跳过自动打开并给出提示，不再弹错误框。
+  可用环境变量 ``V2CHECKER_OPEN_BROWSER`` 覆盖：``auto``（默认）/ ``off`` /
+  ``msedge`` / ``chrome`` / ``firefox`` / 浏览器 exe 的完整路径。
 """
 
 from __future__ import annotations
@@ -24,10 +23,15 @@ import subprocess
 import sys
 import time
 import urllib.request
-from typing import List, Optional
+from pathlib import Path
+from typing import Dict, List, Optional
 
 from . import __version__, config
 
+
+# --------------------------------------------------------------------------
+# 基础工具
+# --------------------------------------------------------------------------
 
 def _target_host() -> str:
     host = os.environ.get("V2CHECKER_HOST", "127.0.0.1").strip() or "127.0.0.1"
@@ -119,14 +123,107 @@ def _request_shutdown(host: str, port: int) -> bool:
         return False
 
 
-def open_in_default_browser(url: str) -> bool:
-    """用系统默认浏览器打开 URL。
+# --------------------------------------------------------------------------
+# 默认浏览器探测与打开
+# --------------------------------------------------------------------------
 
-    为什么不直接用 ``webbrowser.open``：Windows 下它可能按注册表顺序直接启动某个
-    已安装的 Chromium 内核浏览器（而不是系统默认浏览器），若那个浏览器本身有问题
-    就会弹出莫名奇妙的错误。这里优先用 ``os.startfile``（ShellExecute），
-    严格走 Windows「默认应用」设置；失败再依次兑底。
+def _reg_read(hive_name: str, subkey: str, value_name: str = "") -> Optional[str]:
+    try:
+        import winreg
+        hive = getattr(winreg, hive_name)
+        with winreg.OpenKey(hive, subkey) as k:
+            val, _ = winreg.QueryValueEx(k, value_name)
+            return str(val)
+    except Exception:
+        return None
+
+
+def _exe_from_command(command: str) -> str:
+    """从 ``"C:\\...\\chrome.exe" --single-argument %1`` 里取出 exe 路径。"""
+    cmd = (command or "").strip()
+    if not cmd:
+        return ""
+    if cmd.startswith('"'):
+        end = cmd.find('"', 1)
+        return cmd[1:end] if end > 0 else cmd.strip('"')
+    low = cmd.lower()
+    idx = low.find(".exe")
+    return cmd[: idx + 4] if idx > 0 else cmd.split()[0]
+
+
+def default_browser_info() -> Dict[str, str]:
+    """读取 Windows 默认浏览器：{prog_id, exe, command}；读不到时返回空 dict。"""
+    if sys.platform != "win32":
+        return {}
+    prog_id = ""
+    for key in (
+        r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoiceLatest\ProgId",
+        r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+    ):
+        prog_id = _reg_read("HKEY_CURRENT_USER", key, "ProgId") or ""
+        if prog_id:
+            break
+    if not prog_id:
+        return {}
+    command = ""
+    for hive in ("HKEY_CLASSES_ROOT", "HKEY_CURRENT_USER"):
+        sub = f"{prog_id}\\shell\\open\\command" if hive == "HKEY_CLASSES_ROOT" else \
+              f"Software\\Classes\\{prog_id}\\shell\\open\\command"
+        command = _reg_read(hive, sub, "") or ""
+        if command:
+            break
+    return {"prog_id": prog_id, "exe": _exe_from_command(command), "command": command}
+
+
+def is_chromium_portable_patched(exe: str) -> bool:
+    """Chrome++ / 便携补丁的 Chromium：同目录有 version.dll 或 chrome++.ini。
+
+    这类浏览器被系统关联（ShellExecute / --single-argument）拉起时会自己崩溃
+    （0x80000003 “应用程序错误”弹框），所以不能走默认浏览器关联，需跳过。
     """
+    try:
+        p = Path(exe)
+        if not p.is_file():
+            return False
+        d = p.parent
+        if (d / "chrome++.ini").is_file():
+            return True
+        return (d / "version.dll").is_file() and p.name.lower() == "chrome.exe"
+    except OSError:
+        return False
+
+
+_BROWSER_CANDIDATES = {
+    "msedge": [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+               r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"],
+    "chrome": [r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+               r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"],
+    "firefox": [r"C:\Program Files\Mozilla Firefox\firefox.exe",
+                r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe"],
+    "brave": [r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"],
+}
+
+
+def _find_browser_exe(name: str) -> str:
+    """按名字或路径找浏览器 exe（用于 V2CHECKER_OPEN_BROWSER 指定浏览器）。"""
+    raw = (name or "").strip().strip('"')
+    if not raw:
+        return ""
+    if os.path.isfile(raw):
+        return raw
+    key = raw.lower().replace(".exe", "")
+    for cand in _BROWSER_CANDIDATES.get(key, []):
+        if os.path.isfile(cand):
+            return cand
+    if sys.platform == "win32":
+        val = _reg_read("HKEY_LOCAL_MACHINE",
+                        f"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{key}.exe", "")
+        if val and os.path.isfile(val.strip('"')):
+            return val.strip('"')
+    return ""
+
+
+def _open_via_startfile(url: str) -> bool:
     try:
         if sys.platform == "win32" and hasattr(os, "startfile"):
             os.startfile(url)              # noqa: S606 - 只是打开自己的本地地址
@@ -140,9 +237,55 @@ def open_in_default_browser(url: str) -> bool:
         return False
 
 
+def open_in_default_browser(url: str) -> str:
+    """用系统默认浏览器打开 URL。
+
+    返回状态字符串：
+      ``opened``            已打开
+      ``off``               用户关闭了自动打开（V2CHECKER_OPEN_BROWSER=off）
+      ``portable-crash``    默认浏览器是 Chrome++ 便携版，ShellExecute 会让它崩溃 → 已跳过
+      ``failed``            打开失败
+    """
+    mode = (os.environ.get("V2CHECKER_OPEN_BROWSER") or "auto").strip().lower()
+    if mode in ("off", "0", "false", "no", "none"):
+        return "off"
+
+    if mode != "auto":
+        exe = _find_browser_exe(mode)
+        if exe:
+            try:
+                subprocess.Popen([exe, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return "opened"
+            except Exception:
+                pass
+        # 指定浏览器找不到 → 继续按默认浏览器处理
+
+    info = default_browser_info()
+    if info.get("exe") and is_chromium_portable_patched(info["exe"]):
+        return "portable-crash"
+
+    if _open_via_startfile(url):
+        return "opened"
+    if info.get("exe"):
+        try:
+            subprocess.Popen([info["exe"], url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return "opened"
+        except Exception:
+            pass
+    return "failed"
+
+
 # --------------------------------------------------------------------------
 # 启动
 # --------------------------------------------------------------------------
+
+def _child_env() -> Dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONPATH"] = os.pathsep.join(
+        [p for p in (str(config.PROJECT_ROOT / "src"), env.get("PYTHONPATH", "")) if p]
+    )
+    return env
 
 
 def start_service() -> int:
@@ -157,39 +300,16 @@ def start_service() -> int:
 
     if port_open(probe, port, 0.3):
         print(f"[信息] 服务已在运行：{url}")
-        print("       无需重复启动；要重启请先运行 stop.bat")
+        print("       无需重复启动；要停止请运行 stop.bat，或关闭运行它的那个窗口")
         return 0
 
-    flags = 0
-    if sys.platform == "win32":
-        flags = (
-            subprocess.DETACHED_PROCESS
-            | subprocess.CREATE_NEW_PROCESS_GROUP
-            | subprocess.CREATE_NO_WINDOW
-        )
-
-    env = dict(os.environ)
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONPATH"] = os.pathsep.join(
-        [p for p in (str(config.PROJECT_ROOT / "src"), env.get("PYTHONPATH", "")) if p]
-    )
-
-    config.LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log_file = config.LOG_DIR / "server.log"
-
-    print("[启动] 正在拉起服务（独立进程，关闭本窗口不影响服务）...")
+    print("[启动] 正在启动服务（本窗口关闭后服务会一起停止）...")
     try:
-        with open(log_file, "ab", buffering=0) as lf:
-            subprocess.Popen(
-                [sys.executable, "-m", "v2ray_checker"],
-                cwd=str(config.PROJECT_ROOT),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=lf,               # 不继承控制台，避免管道关闭时崩溃
-                stderr=subprocess.STDOUT,
-                creationflags=flags,
-                close_fds=True,
-            )
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "v2ray_checker"],
+            cwd=str(config.PROJECT_ROOT),
+            env=_child_env(),
+        )
     except Exception as exc:
         print(f"[错误] 启动失败：{type(exc).__name__}: {exc}")
         return 1
@@ -197,6 +317,8 @@ def start_service() -> int:
     t0 = time.time()
     ready = False
     while time.time() - t0 < 25.0:
+        if proc.poll() is not None:
+            break
         if port_open(probe, port, 0.3):
             ready = True
             break
@@ -205,34 +327,52 @@ def start_service() -> int:
     if not ready:
         print()
         print("[失败] 服务未能启动。")
-        print(f"       请查看日志：{log_file}")
-        print("       也可以在前台运行查看报错：")
-        print(f"         set PYTHONPATH={config.PROJECT_ROOT / 'src'}")
-        print(f"         {sys.executable} -m v2ray_checker")
+        if proc.poll() is not None:
+            print(f"       服务进程已退出（exit={proc.returncode}），请查看上面的报错信息")
+        else:
+            print("       等待端口超时，可运行 stop.bat 后重试")
+            try:
+                proc.terminate()
+            except Exception:
+                pass
         return 1
 
     print(f"[就绪] 服务已启动，耗时约 {time.time() - t0:.1f} 秒")
     print()
     print(f"访问地址：{url}")
     print("-----------------------------------------")
-    print("· 本窗口可以直接关闭，服务会继续运行")
-    print("· 要停止服务，请运行 stop.bat")
-    print("· 首次使用请在界面「内核管理」下载 sing-box / xray")
+    print("· 关闭本窗口 = 停止服务（内核进程与端口会一并释放）")
+    print("· 也可以运行 stop.bat 停止服务")
     print("-----------------------------------------")
 
-    # 自动用系统默认浏览器打开（失败不影响服务）
-    opened = open_in_default_browser(url)
-    if opened:
+    status = open_in_default_browser(url)
+    if status == "opened":
         print("· 已用系统默认浏览器打开检测页面（若未弹出，请手动复制上面的地址）")
+    elif status == "portable-crash":
+        print("· 默认浏览器是 Chrome++ 便携版（如便携版 Helium），通过系统关联拉起会崩溃，已跳过自动打开")
+        print("  请手动复制上面的地址到浏览器打开；或设置 V2CHECKER_OPEN_BROWSER=msedge 指定浏览器")
+    elif status == "off":
+        print("· 已按 V2CHECKER_OPEN_BROWSER=off 关闭自动打开，请手动复制上面的地址")
     else:
         print("· 未能自动打开浏览器，请手动复制上面的地址到浏览器打开")
-    return 0
+
+    # 阻塞等待服务退出：关闭窗口 / Ctrl+C / stop.bat / 网页里点「关闭服务」都会走到这里
+    try:
+        return int(proc.wait())
+    except KeyboardInterrupt:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        try:
+            return int(proc.wait(timeout=5))
+        except Exception:
+            return 0
 
 
 # --------------------------------------------------------------------------
 # 停止
 # --------------------------------------------------------------------------
-
 
 def stop_service() -> int:
     port = _target_port()
@@ -269,7 +409,6 @@ def stop_service() -> int:
 # --------------------------------------------------------------------------
 # 入口
 # --------------------------------------------------------------------------
-
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="v2ray-checker.launcher", description="启动 / 停止节点检测服务")

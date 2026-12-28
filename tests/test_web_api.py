@@ -130,6 +130,89 @@ class WebApiTest(unittest.TestCase):
         r = self.client.post("/api/clear_logs")
         self.assertTrue(r.get_json()["success"])
 
+    # ---- 订阅收藏 ----
+
+    def test_subscriptions_roundtrip(self):
+        from v2ray_checker import subscriptions as subs
+        data_dir = Path(self.tmp.name) / "data"
+        with mock.patch.object(subs.config, "DATA_DIR", data_dir):
+            data = self.client.get("/api/subscriptions").get_json()
+            self.assertTrue(data["success"])
+            self.assertEqual(data["items"], [])
+
+            r = self.client.post("/api/subscriptions", json={
+                "items": [
+                    {"name": "A", "url": "https://a.example/sub?token=1", "mode": "direct"},
+                    {"url": "https://b.example/sub", "mode": "proxy", "proxy": "http://127.0.0.1:10808"},
+                    {"url": "https://c.example/sub", "mode": "node"},
+                ],
+                "channel_node": "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#ch",
+            })
+            self.assertEqual(r.status_code, 200)
+            saved = r.get_json()
+            self.assertTrue(saved["success"])
+            self.assertEqual(len(saved["items"]), 3)
+            self.assertTrue(all(it["id"] for it in saved["items"]))
+
+            again = self.client.get("/api/subscriptions").get_json()
+            self.assertEqual([it["url"] for it in again["items"]],
+                             ["https://a.example/sub?token=1", "https://b.example/sub", "https://c.example/sub"])
+            self.assertEqual(again["items"][1]["mode"], "proxy")
+            self.assertEqual(again["items"][1]["proxy"], "http://127.0.0.1:10808")
+            self.assertEqual(again["items"][2]["mode"], "node")
+            self.assertEqual(again["channel_node"], "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#ch")
+
+            # 删除一条
+            items = again["items"][:2]
+            r = self.client.post("/api/subscriptions", json={"items": items, "channel_node": ""})
+            self.assertEqual(len(r.get_json()["items"]), 2)
+
+    def test_subscriptions_validation(self):
+        r = self.client.post("/api/subscriptions", json={"items": [{"url": "not-a-url"}]})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/subscriptions", json={"items": [{"url": "https://a.example/x", "mode": "weird"}]})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/subscriptions", json={"items": [{"url": "https://a.example/x", "mode": "proxy", "proxy": "socks5://1.2.3.4:1"}]})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/subscriptions", json={"items": "oops"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/subscriptions", json={"items": [], "channel_node": "not a uri"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_check_subscriptions_validation(self):
+        r = self.client.post("/api/check", json={"subscriptions": [{"url": "bad"}]})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/check", json={"subscriptions": [{"url": "https://a.example/x", "mode": "nope"}]})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/check", json={"subscriptions": [{"url": "https://a.example/x", "mode": "proxy", "proxy": "bad"}]})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/check", json={"subscriptions": []})
+        self.assertEqual(r.status_code, 400)
+
+    def test_check_subscriptions_accepts_modes(self):
+        """合法请求应进入任务（用 mock 替换实际拉取，避免外网）。"""
+        from v2ray_checker import web as web_mod
+        started = {}
+
+        def fake_run(items, opts):
+            started["items"] = items
+            started["opts"] = opts
+
+        with mock.patch.object(web_mod, "_try_begin_job", lambda: True),                 mock.patch.object(web_mod, "_gspawn", lambda fn, *a: fake_run(*a)):
+            r = self.client.post("/api/check", json={
+                "subscriptions": [
+                    {"url": "https://a.example/x", "mode": "direct"},
+                    {"url": "https://b.example/x", "mode": "proxy", "proxy": "http://127.0.0.1:10808"},
+                    {"url": "https://c.example/x", "mode": "node"},
+                ],
+                "kernel": "xray",
+            })
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json()["success"])
+        self.assertEqual([i["mode"] for i in started["items"]], ["direct", "proxy", "node"])
+        self.assertEqual(started["items"][1]["proxy"], "http://127.0.0.1:10808")
+        self.assertEqual(started["opts"]["kernel"], "xray")
+
     def test_api_404_json(self):
         r = self.client.get("/api/not-exist")
         self.assertEqual(r.status_code, 404)

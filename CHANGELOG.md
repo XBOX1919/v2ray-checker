@@ -4,6 +4,41 @@
 
 ---
 
+## [3.1.0] — 2026-12-29
+
+### 新增
+
+- **订阅收藏**（`subscriptions.py` + `GET/POST /api/subscriptions`）：
+  订阅链接保存在服务端 `data/subscriptions.json`（已 gitignore），下次打开页面还在；
+  每条订阅可单独选择拉取方式：`直连` / `走代理`（可填自己的代理地址，留空用全局代理）/
+  `走已验证节点`。界面「订阅链接」标签页重做为订阅列表（勾选参与检测、行内切换方式、删除）。
+- **走已验证节点拉订阅（不需要本地 v2rayN / Clash）**：`subscriptions.fetch_via_node()` 启动一个
+  临时内核（sing-box 用 `mixed` 入站、xray 用 `http` 入站）+ 一个已验证可用的节点做本地代理来拉订阅；
+  通道节点优先用收藏里手动填写的 URI，否则自动取最近一次检测结果 `valid_*.txt` 里评分最高的几个依次尝试。
+  `POST /api/check` 新增 `subscriptions: [{url, mode, proxy}]` 请求体（旧的 `urls` 仍兼容）。
+- **关闭窗口即停止服务**：`start.bat` 改为在当前窗口里运行服务（launcher 起子进程并等待），
+  关闭窗口（或 Ctrl+C）→ 服务收到控制台关闭事件 → 结束登记的内核 → 进程退出 → 端口释放。
+  另外内核进程全部挂到带 `KILL_ON_JOB_CLOSE` 的 Windows 作业对象上，服务被强杀时内核也会跟着结束。
+- **界面重排**：左列 = 操作区（检测输入 / 订阅管理 / 开始停止 / 检测设置），
+  右列 = 状态区（检测进度 / 内核管理 / 实时日志），下方为检测结果与结果文件。
+
+### 修复
+
+- **默认浏览器为 Chrome++ 便携版（如便携版 Helium）时弹「chrome.exe - 应用程序错误」**：
+  根因是该浏览器被系统关联（`--single-argument`）拉起时会自己崩溃（`0x80000003`，
+  实测 `chrome.exe --portable <url>` 即复现），不是本工具的问题。
+  现在 `launcher.default_browser_info()` 读取注册表默认浏览器，检测到同目录有
+  `version.dll` / `chrome++.ini` 的便携版补丁就**跳过自动打开**并给出提示，不再触发崩溃弹框；
+  可用 `V2CHECKER_OPEN_BROWSER=msedge|chrome|firefox|<exe 路径>|off` 指定其它浏览器或关闭自动打开。
+
+### 变更
+
+- 移除订阅拉取前的「代理可用性预检」：每条订阅按自己的通道拉取，失败原因逐条写进日志（含修复建议）。
+- `start.bat` / `stop.bat` 保持纯 ASCII；`start.bat` 不再 `pause`（服务运行时窗口本身就是「开关」）。
+- 依赖不变；测试从 64 项增加到 76 项（新增订阅收藏、通道节点、默认浏览器探测、作业对象等）。
+
+---
+
 ## [3.0.1] — 2026-12-29
 
 ### 修复
@@ -104,6 +139,7 @@
 
 - 引入真实内核端到端验证（sing-box 优先、xray 兜底）与五级漏斗、综合评分排序
 
+[3.1.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.1.0
 [3.0.1]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.0.1
 [3.0.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.0.0
 [2.2.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v2.2.0

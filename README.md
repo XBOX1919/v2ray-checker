@@ -1,9 +1,9 @@
-# v2ray-checker 3.0.1 — 真实内核验证版节点检测
+# v2ray-checker 3.1.0 — 真实内核验证版节点检测
 
 > 端口能通 ≠ 节点能用。本工具用 **sing-box / xray 真实代理内核**建隧道，拿到目标站的真实响应才算通过。
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-3.0.1-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.1.0-blue.svg)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 订阅节点检测工具：输入订阅链接或节点列表，输出**真正能用**的节点并按综合评分排序。
@@ -62,15 +62,17 @@
 uv sync                 :: 推荐
 pip install -e .        :: 或用 pip
 
-:: 启动（后台独立进程 + 自动打开浏览器）
+:: 启动（服务运行在当前窗口里）
 start.bat
 
-:: 停止
+:: 停止（另一个方式：直接关闭 start.bat 那个窗口）
 stop.bat
 ```
 
 - 访问地址：<http://localhost:5000>
-- 首次使用请到界面左下角 **内核管理** → 点击 `sing-box` 的「下载最新版」（也可以同时下载 xray 备用）。
+- **关闭 `start.bat` 的窗口 = 停止服务**：服务收到控制台关闭事件后先结束它启动的内核进程，再退出，端口一并释放；
+  内核进程还挂在带 `KILL_ON_JOB_CLOSE` 的 Windows 作业对象上，即使服务被强杀也不会残留。
+- 首次使用请到界面 **内核管理** → 点击 `sing-box` 的「下载最新版」（也可以同时下载 xray 备用）。
 - 若 `.venv` 不存在，`start.bat` 会提示先执行 `uv sync`。
 
 ### 方式二：命令行直接运行
@@ -89,7 +91,10 @@ Linux / macOS 没有 `.bat` 脚本，直接 `python -m v2ray_checker` 启动即�
 
 1. **检测输入**：两种模式
    - `节点列表`：每行一个节点 URI（支持上万行，无数量上限）
-   - `订阅链接`：每行一个 http/https 订阅地址（拉取订阅需要本机有可用代理，或填 `none` 直连境内可达的源）
+   - `订阅链接`：**收藏式管理**（保存在服务端 `data/subscriptions.json`，下次打开页面还在）：
+     每条订阅可单独选择拉取方式 —— `直连` / `走代理`（可填自己的代理地址，留空用全局代理）/
+     `走已验证节点`（用本工具自己启动的内核 + 一个已验证可用的节点去拉订阅，**不需要本机再开 v2rayN / Clash**）。
+     勾选要检测的订阅后点「开始检测订阅」即可。
 2. **格式检查**：粘贴后点「格式检查」，立即看到总行数、可解析数、格式合格数、重复数、协议分布以及不合格原因（例如 `VLESS uuid 格式非法`、`REALITY 缺少 pbk 公钥`、`SS 加密方式不受支持`）。
 3. **检测设置**：验证内核（可切换）、并发数、内核超时、批量验证节点数、隧道测速等，修改后自动保存到浏览器。
 4. **开始检测**：实时进度条、阶段（L1 解析 / L2 TCP / L3 TLS / L4 内核验证 / L5 测速）、日志和统计。
@@ -127,9 +132,27 @@ Linux / macOS 没有 `.bat` 脚本，直接 `python -m v2ray_checker` 启动即�
   「重复节点（连接信息与另一节点相同）」，保证统计、报告、导出文件数字一致。
 - 格式检查（`/api/validate`）的「重复」统计不联网（不做 DNS 解析）；开始检测时才会解析域名。
 
-`start.bat` 启动后会用 **Windows 默认浏览器** 打开页面（`os.startfile`，严格走系统「默认应用」）。
-如果浏览器没弹出，脚本会提示手动复制 `http://localhost:5000/`；浏览器自身的崩溃（例如某些
-便携版 Chromium）与本工具无关。
+### 订阅拉取方式（三种通道）
+
+| 方式 | 说明 |
+|---|---|
+| 直连 | 不走任何代理（境内可达的订阅源） |
+| 走代理 | 用该订阅自己的代理地址，留空则用「全局订阅代理」（`http://127.0.0.1:10808` 之类） |
+| 走已验证节点 | 用本工具自己起内核 + 一个已验证可用的节点做本地代理来拉订阅，**无需本地 v2rayN / Clash** |
+
+「走已验证节点」的通道节点来源：优先用收藏里手动填写的「通道节点」URI；没填则自动取
+最近一次检测结果（`result/valid_*.txt`）里评分最高的可用节点，依次尝试前 3 个。
+用 `sing-box` 时是 `mixed` 入站（HTTP+SOCKS），用 `xray` 时是 `http` 入站，两种内核都可用。
+
+### 启动后自动打开页面
+
+`start.bat` 启动后会打开 <http://localhost:5000/>，逻辑在 `launcher.open_in_default_browser()`：
+
+- 正常浏览器（Edge / Chrome / Firefox…）→ 走 Windows「默认应用」（`os.startfile`）；
+- 如果默认浏览器是 **Chrome++ 便携版**（同目录有 `version.dll` / `chrome++.ini`，例如便携版 Helium）：
+  这类浏览器被系统关联拉起时会自己崩溃（`0x80000003`「应用程序错误」弹框），所以**跳过自动打开**并打印提示，
+  不再弹错误框 —— 手动复制地址打开即可；
+- 可用环境变量 `V2CHECKER_OPEN_BROWSER` 覆盖：`auto`（默认）/ `off` / `msedge` / `chrome` / `firefox` / exe 完整路径。
 
 ## 导出文件为什么是真实有效的？
 
@@ -186,13 +209,14 @@ v2ray-checker/
 │   ├── pipeline.py              NodeSpec 数据模型 / 格式校验 / 评分 / 导出
 │   ├── parsing.py               URI、base64、JSON 订阅解析 + 格式检查
 │   ├── netutil.py               代理感知的 HTTP 拉取
+│   ├── subscriptions.py         订阅收藏（每条订阅的拉取方式）+ 走已验证节点拉订阅
 │   ├── kernels.py               内核探测 / 能力矩阵 / 下载安装 / 切换
 │   ├── kernel_probe.py          sing-box / xray 配置生成、批量端到端验证、测速
 │   ├── concurrency.py           eventlet 绿线程 / 线程池并发适配
 │   ├── funnel.py                五级漏斗编排
 │   ├── cli.py                   命令行入口
 │   ├── web.py                   Flask + Socket.IO Web 服务
-│   ├── launcher.py              后台启动 / 停止服务（独立进程、等待就绪、打开浏览器）
+│   ├── launcher.py              启动 / 停止服务（当前窗口运行、等待就绪、打开浏览器）
 │   ├── templates/index.html     Web 界面
 │   └── static/js/socket.io.min.js
 ├── tests/                       单元测试（unittest）
@@ -208,7 +232,8 @@ v2ray-checker/
 | `V2CHECKER_HOST` | `127.0.0.1` | 监听地址，改为 `0.0.0.0` 会暴露到局域网 |
 | `V2CHECKER_PORT` | `5000` | 监听端口 |
 | `V2CHECKER_SECRET_KEY` | 随机生成 | Flask 会话密钥（本项目不依赖 session） |
-| `V2CHECKER_BIN_DIR` / `RESULT_DIR` / `TEMP_DIR` / `LOG_DIR` | 项目根下对应目录 | 自定义目录 |
+| `V2CHECKER_OPEN_BROWSER` | `auto` | 启动后打开页面：`auto` / `off` / `msedge` / `chrome` / `firefox` / exe 路径 |
+| `V2CHECKER_BIN_DIR` / `RESULT_DIR` / `TEMP_DIR` / `LOG_DIR` / `DATA_DIR` | 项目根下对应目录 | 自定义目录（`DATA_DIR` 存订阅收藏） |
 
 ## 开发与测试
 
@@ -223,7 +248,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 ## 安全与隐私
 
 - 服务默认只监听 `127.0.0.1`，并带 CSP / `X-Content-Type-Options` / `X-Frame-Options` 等响应头；
-- 检测时使用的内核临时配置放在 `temp/`（已 gitignore），日志与结果目录同样不会进版本库；
+- 检测时使用的内核临时配置放在 `temp/`（已 gitignore），日志、结果目录、订阅收藏（`data/`）同样不会进版本库；
 - 下载内核只允许 GitHub 官方域名（`github.com` / `api.github.com` / `objects.githubusercontent.com` 等），
   校验 SHA-256（若发布 API 提供 digest），解压时只取白名单文件（防 Zip Slip），安装失败自动回滚；
 - 日志与格式检查结果里的 URI 会脱敏（`vless://***@host:port`），不显示 uuid / 密码 / 订阅 token；

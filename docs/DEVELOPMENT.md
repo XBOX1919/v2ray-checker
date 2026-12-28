@@ -18,6 +18,7 @@
                  │
 基础层        concurrency.py（eventlet 绿线程 / 线程池）
               netutil.py（代理感知 HTTP 拉取）
+              subscriptions.py（订阅收藏 + 走已验证节点拉订阅）
               config.py（路径与环境变量）
                  │
 外部进程      bin/sing-box(.exe) 、bin/xray(.exe)
@@ -78,13 +79,34 @@
 
 `build_xray_config(node, port, major=...)` 会按 major 输出两套格式。
 
-## 5. 启停脚本（`launcher.py`）
+## 5. 启停脚本（`launcher.py`）与退出清理
 
 - `start.bat` / `stop.bat` 只做 ASCII 的最小包装（设置 `PYTHONPATH=src` 后调用 `python -m v2ray_checker.launcher [--stop]`），
   中文提示全部由 Python 打印 —— 避免 cmd.exe 在 `chcp 65001` 下解析多字节字符的已知缺陷。
-- `start_service`：端口已在监听则直接提示；否则用独立进程标志拉起 `python -m v2ray_checker`，
-  轮询端口就绪（最多 25s），打印访问地址并尝试打开浏览器。
+- `start_service`（v3.1）：服务作为**子进程**运行在当前控制台窗口里并 `proc.wait()` 等它退出。
+  - 关闭窗口 / Ctrl+C → Windows 给同控制台的进程发 `CTRL_CLOSE_EVENT` / `CTRL_C_EVENT`；
+  - 服务端 `web.install_exit_handlers()` 用 `SetConsoleCtrlHandler` 捕获后 `cleanup_active_kernels()` + `os._exit(0)`；
+  - 内核进程还全部挂在带 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的作业对象上（`kernel_probe._kernel_job()`），
+    服务进程无论怎么死（包括 `taskkill /F`），内核都随之结束 → 不留内核、不留监听端口。
 - `stop_service`：先 POST `/api/shutdown`，等待端口退出；不响应时用 `netstat` 找监听 PID 再 `taskkill /F /T` 兜底。
+- 打开页面 `open_in_default_browser()` 返回状态字符串：`opened` / `off` / `portable-crash` / `failed`。
+  - `default_browser_info()` 读注册表 `UserChoiceLatest\ProgId` → `UserChoice\ProgId` → `<ProgId>\shell\open\command`；
+  - `is_chromium_portable_patched(exe)`：浏览器同目录有 `chrome++.ini`（或 `version.dll` 且 exe 名为 `chrome.exe`）
+    视为 Chrome++ 便携版 —— 这类浏览器被系统关联（`--single-argument`）拉起时会自己崩溃（`0x80000003`），
+    所以返回 `portable-crash` 并跳过 `os.startfile`，避免弹错误框；
+  - `V2CHECKER_OPEN_BROWSER=auto|off|msedge|chrome|firefox|<exe 路径>` 可覆盖。
+
+## 5.1 订阅收藏与拉取通道（`subscriptions.py`）
+
+- 存储：`<项目根>/data/subscriptions.json`（`config.DATA_DIR`，已 gitignore）——
+  `{items: [{id, name, url, mode, proxy, enabled}], channel_node}`，原子写（tmp + `os.replace`）。
+- `mode`：`direct`（直连）/ `proxy`（走该条自己的 `proxy`，留空用全局 `opts.proxy`）/
+  `node`（走已验证节点）。
+- `fetch_via_node(url, node_uri, kernel)`：起一个临时内核（sing-box：`mixed` 入站；xray：`http` 入站）
+  把节点当本地 HTTP 代理，用 `netutil.fetch_subscription(url, proxy=http://127.0.0.1:<port>)` 拉订阅。
+- `channel_candidates(store, result_dir)`：手动 `channel_node` 优先，其次最近一次 `valid_*.txt` 里的 TOP 节点（最多 4 个）。
+- `fetch_with_channel()` 依次尝试候选，全部失败抛出带原因的 `FetchError`。
+- 旧的 `/api/check {urls: [...]}` 仍然兼容（等价于全部 `direct`，若带全局 `proxy` 则等价于 `proxy`）。
 
 ## 6. 内核下载与安装（`kernels.download_kernel`）
 
@@ -134,7 +156,9 @@
 |---|---|
 | `GET /api/health` | `{ok, version, pid, kernel_pids, is_running}` |
 | `GET /api/status` | 状态 + `log_messages`（前端增量补齐日志）；Socket `status` / `log` 事件为低延迟通道 |
-| `POST /api/check` | `{urls: [...], timeout, workers, kernel_timeout, batch_size, kernel, speed, top, speed_seconds, proxy}` |
+| `POST /api/check` | `{subscriptions: [{url, mode, proxy}], ...opts}` 或旧格式 `{urls: [...], proxy, ...opts}` |
+| `GET /api/subscriptions` | 订阅收藏：`{items, channel_node, modes}` |
+| `POST /api/subscriptions` | 整份保存：`{items: [...], channel_node}`（逐条校验，返回规范化后的 items） |
 | `POST /api/check_nodes` | `{nodes: "多行文本" | [...], ...同上}` |
 | `POST /api/stop` | 请求停止（幂等） |
 | `GET /api/results` | 最近一次结果（`has_result=false` 时结构完整）；Socket `results` 事件同步 |
@@ -163,7 +187,8 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `test_funnel.py` | 进度计数、停止信号、WireGuard 跳过 TCP、L2 失败归因 |
 | `test_web_api.py` | 全部 HTTP 接口、安全响应头、目录穿越拦截、清空 |
 | `test_netutil.py` | 本地 HTTP 服务模拟 CDN 断线：Range 断点续传、max_bytes、空响应 |
-| `test_launcher.py` | netstat 解析、端口探测、服务未运行时 stop 直接返回 |
+| `test_subscriptions.py` | 订阅收藏校验/存取、通道节点候选、通道拉取回退 |
+| `test_launcher.py` | netstat 解析、端口探测、默认浏览器探测、Chrome++ 便携版跳过、V2CHECKER_OPEN_BROWSER |
 
 > 注意：`test_web_api.py` 导入 `web` 时会执行 `eventlet.monkey_patch()`。因此测试里不要用
 > `os.fdopen`（Windows 下 eventlet 的 green fdopen 不可用），临时文件用 `open()` 读写。
