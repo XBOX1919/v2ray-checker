@@ -1,9 +1,9 @@
-# v2ray-checker 3.4.0 — 真实内核验证版节点检测
+# v2ray-checker 3.4.1 — 真实内核验证版节点检测
 
 > 端口能通 ≠ 节点能用。本工具用 **sing-box / xray 真实代理内核**建隧道，拿到目标站的真实响应才算通过。
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-3.4.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.4.1-blue.svg)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 订阅节点检测工具：输入订阅链接或节点列表，输出**真正能用**的节点并按综合评分排序。

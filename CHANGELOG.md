@@ -4,6 +4,17 @@
 
 ---
 
+## [3.4.1] — 2026-12-29
+
+### 问题修复
+
+- **修复 v3.4.0 导致 L4 全部节点验证失败**：`funnel.run_funnel` 新增的 `probe`（ProbeTarget）参数
+  被同函数内 L2/L3 探测闭包 `def probe(node)` 遮蔽，`verify_nodes(probe=probe)` 实际传进去的是函数对象，
+  所有进入 L4 的节点都报 `检测异常: AttributeError: 'function' object has no attribute 'host'`，最终可用数为 0。
+  已将内部探测函数改名为 `probe_node`，并新增回归测试 `test_l4_receives_parsed_probe_target`。
+
+---
+
 ## [3.4.0] — 2026-12-29
 
 ### 新增
@@ -270,6 +281,7 @@
 
 - 引入真实内核端到端验证（sing-box 优先、xray 兜底）与五级漏斗、综合评分排序
 
+[3.4.1]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.4.1
 [3.4.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.4.0
 [3.3.1]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.3.1
 [3.3.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.3.0

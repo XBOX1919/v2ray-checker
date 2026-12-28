@@ -17,7 +17,7 @@ import os
 import sys
 from pathlib import Path
 
-__version__ = "3.4.0"
+__version__ = "3.4.1"
 
 
 def ensure_utf8_stdio() -> None:

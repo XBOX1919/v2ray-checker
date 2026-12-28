@@ -90,7 +90,8 @@ def run_funnel(
         return nodes
 
     # ---- L2 + L3（并发）----
-    def probe(n: NodeSpec) -> None:
+    # 注意：函数名不要叫 probe，否则会遮蔽同名参数 probe（ProbeTarget）
+    def probe_node(n: NodeSpec) -> None:
         # WireGuard 是纯 UDP 协议，用 TCP connect 预筛会 100% 误杀；
         # 直接跳过 L2/L3，交给 L4 内核握手做权威判据。
         if n.type == "wireguard":
@@ -126,7 +127,7 @@ def run_funnel(
             n.stage = "L2"
 
     parallel_foreach(
-        probe, survivors, size=workers, on_done=l23_done, on_error=l23_error,
+        probe_node, survivors, size=workers, on_done=l23_done, on_error=l23_error,
         should_stop=lambda: _stopped(stop_flag),
     )
 

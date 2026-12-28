@@ -105,6 +105,34 @@ class FunnelTest(unittest.TestCase):
         from v2ray_checker.pipeline import to_plain_list
         self.assertIn("127.0.0.1", to_plain_list([node]))
 
+    def test_l4_receives_parsed_probe_target(self):
+        """回归：L2/L3 内部探测函数不能遮蔽 run_funnel 的 probe 参数（否则 L4 全部 AttributeError）。"""
+        from unittest import mock
+        from v2ray_checker import funnel as funnel_mod
+        from v2ray_checker.kernel_probe import KernelResult, ProbeTarget, parse_probe_url
+
+        port = self.listener.port
+        node = parse_uri(f"vless://{UUID}@127.0.0.1:{port}?security=none#l4")
+        got = {}
+
+        def fake_verify(nodes, kernel, **kw):
+            got["probe"] = kw.get("probe")
+            for n in nodes:
+                kw["on_result"](n, KernelResult(
+                    ok=True, reason="mock", http_status=204, kernel="sing-box 1.0",
+                ))
+
+        with mock.patch.object(funnel_mod, "verify_nodes", fake_verify):
+            run_funnel(
+                [node], kernel={"kind": "sing-box", "version": "1.0"}, workers=2,
+                tcp_timeout=1.0, probe=parse_probe_url("http://cp.cloudflare.com/generate_204"),
+            )
+        self.assertIsInstance(got["probe"], ProbeTarget)
+        self.assertEqual(got["probe"].host, "cp.cloudflare.com")
+        self.assertEqual(got["probe"].path, "/generate_204")
+        self.assertTrue(node.valid)
+        self.assertEqual(node.stage, "L4")
+
     def test_run_speed_targets_highest_scored_nodes_first(self):
         """测速名额按当前评分（延迟/稳定性）排序后取前 N，而不是输入顺序的前 N。"""
         from unittest import mock
