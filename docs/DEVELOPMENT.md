@@ -109,6 +109,16 @@
   uuid、flow、REALITY `pbk`（43 位 base64url）/`sid`（偶数 hex ≤16）、SS 加密方式白名单、
   VMess 加密方式、Hysteria2 obfs、ShadowTLS 版本、TLS 节点必须有 SNI/Host、SSR 明确拒绝等。
 
+### 去重与备注名（v3.0.1）
+
+- `pipeline.identity_key(node, resolve=True)`：节点的「连接身份」。比较协议 / 地址（域名解析成 IP）/ 端口 /
+  认证信息 / 传输方式及该传输真正用到的 host、path、mode、header / TLS 与 REALITY 参数 / SS 方法 / 插件 / obfs；
+  忽略备注、评分、参数顺序、`fp`、`alpn`、`allowInsecure`、`mtu`、上下行速率等客户端偏好。
+- `dedupe_nodes(nodes, resolve=True)`：输入去重，先并发预取域名 DNS（`_prefetch_hosts`，总超时 8s，可用缓存 `_DNS_CACHE`）。
+  格式检查（`analyze_input`）用 `resolve=False`，保持离线。
+- `dedupe_valid(nodes)`：导出前对已验证节点再按身份去重一次，被合并者标为「重复节点」。
+- `strip_score_tags` / `display_name`：去掉备注末尾叠加的 `[66分 120ms …]` 评分标签（可多层），
+  >64 字符截断；`with_score_tag()` 写入前先调用它，所以重复导出名字不会越来越长。
 ## 8. 如何新增一个协议
 
 1. `pipeline.py`：`SCHEME_TO_TYPE`、`KNOWN_PROTOCOLS`、`NodeSpec` 字段（如有）、`validate_spec` 校验分支、`to_uri()` 兜底分支；

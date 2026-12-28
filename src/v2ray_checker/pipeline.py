@@ -8,6 +8,7 @@ REALITY / WireGuard / 插件等参数。
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import math
 import re
@@ -333,6 +334,7 @@ class NodeSpec:
 
         关键：只替换 ``#fragment``，URI 主体（含协议参数、凭据、传输层字段）
         完全保留原始输入 —— 导出的每一行都与通过内核验证的那一行逐字节一致。
+        备注里的旧评分标签会先被清掉，所以重复检测 / 重复导出不会让名字越来越长。
         """
         base = self.to_uri().strip().split("#", 1)[0]
         base = re.sub(r"[\r\n]+", "", base)
@@ -342,7 +344,8 @@ class NodeSpec:
         if self.jitter_ms:
             bits.append(f"±{self.jitter_ms:.0f}ms")
         # fragment 不能含换行 / 控制字符 / 裸 #，统一 percent-encode
-        frag = re.sub(r"[\r\n\t]+", " ", f"{self.remark or self.label} [{' '.join(bits)}]").strip()
+        name = display_name(self)
+        frag = re.sub(r"[\r\n\t]+", " ", f"{name} [{' '.join(bits)}]").strip()
         return f"{base}#{quote(frag, safe='')}"
 
     @property
@@ -354,15 +357,8 @@ class NodeSpec:
 
     @property
     def label(self) -> str:
-        """人类可读标签。
-
-        公共订阅的 remark 常常直接是个 telegram 链接（https://t.me/xxx），
-        这种既冗长又毫无区分度 —— 此时回退用「协议 @ 地址:端口」。
-        """
-        r = (self.remark or "").strip()
-        if not r or r.startswith("http://") or r.startswith("https://"):
-            return f"{self.type}@{self.address}:{self.port}"
-        return r
+        """人类可读标签（已去掉重复叠加的评分标签，过长会截断）。"""
+        return display_name(self)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -581,28 +577,190 @@ def apply_scores(nodes: List[NodeSpec]) -> List[NodeSpec]:
 
 
 # --------------------------------------------------------------------------
-# 去重
+# 备注名清理 / 去重
 # --------------------------------------------------------------------------
 
+#: 导出时追加的评分标签，例如 ``[66分 120ms 12.3M ±5ms]``；重复导入会被识别并清掉
+_SCORE_TAG_RE = re.compile(r"\s*\[[^\[\]]*?\d+(?:\.\d+)?\s*分[^\[\]]*\]\s*$")
 
-def dedupe_nodes(nodes: List[NodeSpec]) -> List[NodeSpec]:
-    """按「协议 + 地址 + 端口 + 认证信息 + URI 主体」去重，保留首次出现。
+#: 备注名最大长度（超出截断，避免导出后的名字过长）
+MAX_REMARK_LEN = 64
 
-    公共订阅里同一节点常被重复收录，重复检测只会浪费内核进程和时间。
+
+def strip_score_tags(remark: str) -> str:
+    """去掉备注末尾重复叠加的评分标签（可能有多层）。"""
+    r = (remark or "").strip()
+    while True:
+        m = _SCORE_TAG_RE.search(r)
+        if not m:
+            break
+        r = r[:m.start()].rstrip()
+    return r
+
+
+def display_name(node: "NodeSpec") -> str:
+    """展示 / 导出用的节点名：去评分标签 → 回退 → 截断。"""
+    r = strip_score_tags(node.remark)
+    if not r or r.startswith("http://") or r.startswith("https://"):
+        return f"{node.type}@{node.address}:{node.port}"
+    if len(r) > MAX_REMARK_LEN:
+        r = r[: MAX_REMARK_LEN - 1].rstrip() + "…"
+    return r
+
+
+#: 只有这些传输方式才会用到 Host / Path 参数；其它传输里出现的 host 多是无效杂项
+_HOST_TRANSPORTS = {"ws", "h2", "http", "xhttp", "splithttp", "httpupgrade"}
+_PATH_TRANSPORTS = {"ws", "grpc", "h2", "http", "xhttp", "splithttp", "httpupgrade"}
+
+_DNS_CACHE: dict = {}
+
+
+def _is_ip(addr: str) -> bool:
+    try:
+        ipaddress.ip_address(addr)
+        return True
+    except ValueError:
+        return False
+
+
+def _resolve_host(host: str) -> str:
+    """DNS 解析（带缓存）；失败返回空串。"""
+    if host in _DNS_CACHE:
+        return _DNS_CACHE[host]
+    ip = ""
+    try:
+        infos = socket.getaddrinfo(host, 0, socket.AF_INET, socket.SOCK_STREAM)
+        if infos:
+            ip = infos[0][4][0]
+    except Exception:
+        ip = ""
+    _DNS_CACHE[host] = ip
+    return ip
+
+
+def _prefetch_hosts(hosts: List[str], timeout: float = 8.0) -> None:
+    """并发预取 DNS，避免大量域名逐条串行解析拖慢去重。"""
+    todo = [h for h in set(hosts) if h and not _is_ip(h) and h not in _DNS_CACHE]
+    if not todo:
+        return
+    try:
+        from concurrent.futures import ThreadPoolExecutor, wait
+        workers = max(1, min(16, len(todo)))
+        ex = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dedupe-dns")
+        try:
+            futures = [ex.submit(_resolve_host, h) for h in todo]
+            wait(futures, timeout=timeout)
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+    except Exception:
+        pass
+
+
+def _norm_addr(address: str, resolve: bool) -> str:
+    addr = (address or "").strip().lower()
+    if not resolve or not addr or _is_ip(addr):
+        return addr
+    return _resolve_host(addr) or addr
+
+
+def _norm_header(value: str) -> str:
+    v = (value or "").strip().lower()
+    return "" if v in ("none", "") else v
+
+
+def identity_key(node: "NodeSpec", *, resolve: bool = True) -> tuple:
+    """节点的「连接身份」—— 与备注、参数顺序、无关项无关，用于去重。
+
+    规则：
+    - 地址若为域名，会解析为 IP 再比较（同一台服务器的 IP 写法和域名写法视为同一节点）；
+    - 只比较真正影响连接的字段：协议、端口、认证信息、传输方式、以及该传输方式
+      实际会用到的 host / path / mode；tcp 节点上的 ``host=/?Telegram`` 这类杂项忽略；
+    - 忽略客户端偏好项：备注、评分、fp / alpn / allowInsecure / mtu / 上下行速率等。
     """
+    proto = node.type
+    net = (node.network or "tcp").strip().lower()
+    addr = _norm_addr(node.address, resolve)
+
+    host = (node.host or "").strip().lower() if net in _HOST_TRANSPORTS else ""
+    path = (node.path or "").strip() if net in _PATH_TRANSPORTS else ""
+    mode = (node.mode or "").strip().lower() if net in ("xhttp", "splithttp") else ""
+    header = _norm_header(node.header_type) if net in ("kcp", "tcp") else ""
+    seed = (node.seed or "") if net == "kcp" else ""
+
+    method = (node.security or "").strip().lower() if proto == "ss" else ""
+
+    tls_part = (
+        bool(node.tls or node.reality),
+        bool(node.reality),
+        (node.reality_pbk or "").rstrip("="),
+        (node.reality_sid or "").lower(),
+        ((node.sni or node.host or "") if (node.tls or node.reality) else "").strip().lower(),
+    )
+
+    wg = (node.wg_address or "").strip().lower() if proto == "wireguard" else ""
+    shadow_ver = node.shadowtls_version if proto == "shadowtls" else 0
+
+    return (
+        proto, addr, node.port,
+        (node.uuid or "").strip().lower(),
+        node.password or "",
+        (node.username or "").strip(),
+        (node.private_key or "").strip(),
+        (node.public_key or "").strip(),
+        wg,
+        net, host, path, mode, header, seed,
+        tls_part,
+        (node.flow or "").strip(),
+        method,
+        (node.plugin or "").strip().lower(), (node.plugin_opts or "").strip(),
+        (node.obfs or "").strip().lower(), node.obfs_password or "",
+        shadow_ver,
+    )
+
+
+def dedupe_nodes(nodes: List[NodeSpec], *, resolve: bool = True) -> List[NodeSpec]:
+    """按连接身份去重，保留首次出现。
+
+    常见重复来源：同一节点在订阅里被换了个名字 / 参数顺序不同 / 多了无用参数 /
+    同一服务器既有 IP 写法又有域名写法 —— 这些都算同一个节点，只检测一次。
+    """
+    if resolve:
+        hosts = [n.address for n in nodes if n.address and not _is_ip(n.address.strip())]
+        if hosts:
+            _prefetch_hosts(hosts)
     seen = set()
     out: List[NodeSpec] = []
     for n in nodes:
-        body = (n.raw or n.to_uri() or "").strip().split("#", 1)[0]
-        key = (
-            n.type, n.address, n.port, n.uuid, n.password,
-            n.private_key, n.network, n.path, n.host, n.sni, body,
-        )
+        key = identity_key(n, resolve=resolve)
         if key in seen:
             continue
         seen.add(key)
         out.append(n)
     return out
+
+
+def dedupe_valid(nodes: List[NodeSpec], *, resolve: bool = True) -> List[NodeSpec]:
+    """对已通过验证的节点再按身份去重（防止极端情况下漏网），返回保留列表。
+
+    被合并掉的节点标记为「重复节点」，保证结果 / 报告 / 导出文件里的可用数一致。
+    """
+    kept: List[NodeSpec] = []
+    seen = set()
+    for n in nodes:
+        if not n.kernel_ok:
+            continue
+        key = identity_key(n, resolve=resolve)
+        if key in seen:
+            n.valid = False
+            n.kernel_ok = False
+            n.kernel_reason = "重复节点（连接信息与另一节点相同）"
+            n.reason = n.kernel_reason
+            n.score = 0.0
+            n.score_breakdown = {}
+            continue
+        seen.add(key)
+        kept.append(n)
+    return kept
 
 
 # --------------------------------------------------------------------------

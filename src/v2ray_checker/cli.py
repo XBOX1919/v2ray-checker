@@ -23,7 +23,8 @@ from .kernels import KernelNotFound, find_kernel
 from .netutil import fetch_subscription, mask_url
 from .parsing import parse_subscription
 from .pipeline import (
-    NodeSpec, apply_scores, build_report, dedupe_nodes, to_plain_list, to_v2rayn_subscription,
+    NodeSpec, apply_scores, build_report, dedupe_nodes, dedupe_valid, to_plain_list,
+    to_v2rayn_subscription,
 )
 
 
@@ -184,7 +185,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # ---- 5. 评分排序 ----
     nodes = apply_scores(nodes)
-    working = [n for n in nodes if n.kernel_ok]
+    working = dedupe_valid(nodes)
     elapsed = time.time() - t0
 
     # ---- 6. 报告 ----

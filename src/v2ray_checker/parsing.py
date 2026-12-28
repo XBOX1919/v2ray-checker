@@ -846,7 +846,8 @@ def analyze_input(text: str) -> Dict[str, Any]:
       2. :func:`validate_spec` 的协议级校验（uuid / 加密方式 / REALITY 参数等）
     """
     nodes, parse_errors, stats = parse_subscription_checked(text or "")
-    deduped = dedupe_nodes(nodes)
+    # 格式检查不联网：不做 DNS 解析（IP/域名混用的重复在真正检测时会再去重）
+    deduped = dedupe_nodes(nodes, resolve=False)
 
     protocols: Dict[str, int] = {}
     invalid: List[Dict[str, Any]] = []

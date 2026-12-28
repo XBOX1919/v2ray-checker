@@ -44,5 +44,21 @@ class LauncherTest(unittest.TestCase):
             self.assertEqual(launcher.stop_service(), 0)
 
 
+    def test_open_in_default_browser_prefers_os_startfile(self):
+        from unittest import mock
+        calls = []
+        with mock.patch.object(launcher.sys, "platform", "win32"), \
+                mock.patch.object(launcher.os, "startfile",
+                                  lambda url: calls.append(url), create=True):
+            self.assertTrue(launcher.open_in_default_browser("http://localhost:5000/"))
+        self.assertEqual(calls, ["http://localhost:5000/"])
+
+    def test_open_in_default_browser_falls_back(self):
+        from unittest import mock
+        with mock.patch.object(launcher.sys, "platform", "linux"), \
+                mock.patch("webbrowser.open", lambda url: True) as _m:
+            self.assertTrue(launcher.open_in_default_browser("http://localhost:5000/"))
+
+
 if __name__ == "__main__":
     unittest.main()

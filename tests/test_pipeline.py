@@ -5,10 +5,13 @@ from __future__ import annotations
 import base64
 import unittest
 
+from unittest import mock
+
+from v2ray_checker import pipeline
 from v2ray_checker.parsing import parse_uri
 from v2ray_checker.pipeline import (
-    NodeSpec, apply_scores, build_report, dedupe_nodes, score_node,
-    to_plain_list, to_v2rayn_subscription, validate_spec,
+    NodeSpec, apply_scores, build_report, dedupe_nodes, dedupe_valid, score_node,
+    strip_score_tags, to_plain_list, to_v2rayn_subscription, validate_spec,
 )
 
 UUID = "11111111-1111-1111-1111-111111111111"
@@ -70,7 +73,107 @@ class ExportTest(unittest.TestCase):
         a = parse_uri(f"vless://{UUID}@example.com:443?security=none#a")
         b = parse_uri(f"vless://{UUID}@example.com:443?security=none#b")   # 仅备注不同
         c = parse_uri(f"vless://{UUID}@example.com:444?security=none#c")
-        self.assertEqual(len(dedupe_nodes([a, b, c])), 2)
+        self.assertEqual(len(dedupe_nodes([a, b, c], resolve=False)), 2)
+
+
+PBK = "B" * 43
+
+
+class SmartDedupeTest(unittest.TestCase):
+    """「同一节点换了名字 / 多了杂项参数 / IP 与域名混用」都要能去重。"""
+
+    def _reality(self, address="1.2.3.4", extra="", remark="n", net="tcp"):
+        uri = (f"vless://{UUID}@{address}:443?security=reality&sni=s.example.com&pbk={PBK}"
+               f"&sid=abcd&type={net}&headerType=none{extra}#{remark}")
+        return parse_uri(uri)
+
+    def test_remark_only_diff_is_duplicate(self):
+        a = self._reality(remark="name-1")
+        b = self._reality(remark="完全不同的名字")
+        self.assertEqual(len(dedupe_nodes([a, b], resolve=False)), 1)
+
+    def test_tcp_junk_host_param_is_duplicate(self):
+        # tcp 传输根本不用 host；host=%2F%3FTelegram 这类杂项不应把同一节点拆成两个
+        a = self._reality(remark="plain")
+        b = self._reality(extra="&host=%2F%3FTelegram", remark="with-junk")
+        self.assertEqual(len(dedupe_nodes([a, b], resolve=False)), 1)
+
+    def test_param_order_and_fp_difference_is_duplicate(self):
+        a = parse_uri(f"vless://{UUID}@1.2.3.4:443?security=tls&sni=a.com&fp=chrome&type=ws&path=%2Fws&host=a.com#one")
+        b = parse_uri(f"vless://{UUID}@1.2.3.4:443?host=a.com&path=%2Fws&type=ws&sni=a.com&fp=firefox&security=tls#two")
+        self.assertEqual(len(dedupe_nodes([a, b], resolve=False)), 1)
+
+    def test_ws_host_and_path_still_matter(self):
+        base = "vless://{u}@1.2.3.4:443?security=tls&sni=a.com&type=ws&path={p}&host={h}#x"
+        a = parse_uri(base.format(u=UUID, p="/ws", h="a.com"))
+        b = parse_uri(base.format(u=UUID, p="/ws", h="b.com"))      # Host 不同 → 真实不同节点
+        c = parse_uri(base.format(u=UUID, p="/ws2", h="a.com"))     # Path 不同
+        self.assertEqual(len(dedupe_nodes([a, b, c], resolve=False)), 3)
+
+    def test_domain_and_ip_resolving_to_same_ip_is_duplicate(self):
+        with mock.patch.object(pipeline, "_resolve_host", side_effect=lambda h: "1.2.3.4" if h == "node.example.com" else ""):
+            a = self._reality(address="1.2.3.4", remark="by-ip")
+            b = self._reality(address="node.example.com", remark="by-domain")
+            self.assertEqual(len(dedupe_nodes([a, b], resolve=True)), 1)
+            self.assertEqual(len(dedupe_nodes([a, b], resolve=False)), 2)   # 不解析时看起来不同
+
+    def test_dedupe_valid_marks_merged_node(self):
+        a = self._reality(remark="best")
+        b = self._reality(remark="dup")
+        for n, sc in ((a, 80.0), (b, 60.0)):
+            n.kernel_ok = True
+            n.valid = True
+            n.score = sc
+            n.stage = "L4"
+        kept = dedupe_valid([a, b], resolve=False)
+        self.assertEqual(kept, [a])
+        self.assertTrue(a.kernel_ok)
+        self.assertFalse(b.kernel_ok)
+        self.assertFalse(b.valid)
+        self.assertIn("重复节点", b.reason)
+
+
+class RemarkTagTest(unittest.TestCase):
+    def test_strip_repeated_score_tags(self):
+        self.assertEqual(strip_score_tags("香港01 [23分 2786ms]"), "香港01")
+        self.assertEqual(strip_score_tags("香港01 [23分 2786ms] [66分 120ms 12.3M ±5ms]"), "香港01")
+        self.assertEqual(strip_score_tags("[66分 120ms]"), "")
+        self.assertEqual(strip_score_tags("[4K] 香港[Netflix]"), "[4K] 香港[Netflix]")   # 非评分标签不动
+
+    def test_rescan_exported_node_keeps_single_tag(self):
+        """把导出的节点再次导入检查 / 导出，名字里的评分标签不能越叠越长。"""
+        n = parse_uri(f"trojan://pw@1.2.3.4:443?sni=a.com#香港01")
+        n.kernel_ok = True
+        n.valid = True
+        n.tcp_latency = 120.0
+        n.score = 66.0
+        first = n.with_score_tag()
+        self.assertEqual(n.label, "香港01")
+
+        again = parse_uri(first)          # 导入导出后的那一行
+        self.assertEqual(again.label, "香港01")
+        again.kernel_ok = True
+        again.valid = True
+        again.tcp_latency = 130.0
+        again.score = 70.0
+        second = again.with_score_tag()
+        from urllib.parse import unquote as _uq
+        frag = _uq(second.split("#", 1)[1])
+        self.assertTrue(frag.startswith("香港01 ["))
+        self.assertEqual(frag.count("分"), 1)          # 只有一个评分标签
+        self.assertNotIn("66分", frag)                 # 旧标签已被清掉
+        self.assertEqual(second.split("#", 1)[0], first.split("#", 1)[0])
+
+    def test_long_remark_truncated(self):
+        n = parse_uri(f"trojan://pw@1.2.3.4:443?sni=a.com#{'很长的名字' * 30}")
+        self.assertLessEqual(len(n.label), 64)
+        self.assertTrue(n.label.endswith("…"))
+        n.kernel_ok = True
+        out = n.with_score_tag()
+        from urllib.parse import unquote as _uq
+        frag = _uq(out.split("#", 1)[1])
+        self.assertIn("分", frag)
+        self.assertLess(len(frag), 120)
 
 
 class ScoreTest(unittest.TestCase):

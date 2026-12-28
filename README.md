@@ -1,9 +1,9 @@
-# v2ray-checker 3.0.0 — 真实内核验证版节点检测
+# v2ray-checker 3.0.1 — 真实内核验证版节点检测
 
 > 端口能通 ≠ 节点能用。本工具用 **sing-box / xray 真实代理内核**建隧道，拿到目标站的真实响应才算通过。
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-3.0.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.0.1-blue.svg)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 订阅节点检测工具：输入订阅链接或节点列表，输出**真正能用**的节点并按综合评分排序。
@@ -28,6 +28,8 @@
 | **内核可切换** | 检测设置里可选 `自动 / sing-box / xray`；两者能力互补（xray 支持 XHTTP / kcp，sing-box 协议最全） |
 | **界面一键下载内核** | 「内核管理」卡片直接从 GitHub Releases 下载最新版，校验 SHA-256 并运行 `version` 冒烟验证，失败自动回滚 |
 | **节点数量不设上限** | 取消旧版 3000 个节点的上限；进度回调节流 + 日志防刷屏，上万条粘贴也不会卡住界面 |
+| **智能去重** | 同一节点只是换了名字 / 参数顺序不同 / 多了无效参数 / 同服务器既有 IP 写法又有域名写法 → 视为同一节点只检测一次（详见下文「去重规则」） |
+| **节点名不越叠越长** | 导出前先清除备注末尾的旧评分标签再写入新标签，备注名最长 63 字符 + `…`；导出结果再次导入检测，名字不会叠加变长 |
 | **格式检查** | 按 v2rayN / Xray 共享链接规范逐行检查，给出协议分布与不合格原因（不泄露凭据） |
 | **协议覆盖全** | VLESS（含 REALITY）、VMess、Trojan、Shadowsocks（含插件）、Hysteria、Hysteria2、TUIC、WireGuard、AnyTLS、ShadowTLS、SOCKS、HTTP；SSR 可识别并明确提示内核不支持 |
 | **导出真实可用** | 导出的 URI 主体与通过验证的原始输入逐字节一致（只替换 `#备注+评分`）；写入前做 base64 自检 |
@@ -109,10 +111,31 @@ Linux / macOS 没有 `.bat` 脚本，直接 `python -m v2ray_checker` 启动即�
 > 如果在「自动」模式下两个内核都没有安装，会提示并回退到「仅 TCP+TLS」模式（结果含假阳性，仅供参考）。
 > 明确选择了某个内核但未安装时，任务会直接报错提示去下载，不会悄悄换内核。
 
-### 导出文件为什么是真实有效的？
+#### 去重规则
+
+连接身份由 `pipeline.identity_key()` 计算，**与备注名无关**：
+
+- 比较：协议、地址（域名先 DNS 解析成 IP 再比较）、端口、uuid / 密码 / 用户名、
+  WireGuard 私钥 / 公钥 / 地址、传输方式（tcp/ws/grpc/h2/xhttp/kcp/…）、
+  该传输方式**实际会用到**的 host / path / mode / header、TLS 与 REALITY 参数
+  （sni、pbk、sid）、SS 加密方式、插件、Hysteria obfs、ShadowTLS 版本；
+- 忽略：备注名、评分、参数顺序、客户端偏好项（`fp`、`alpn`、`allowInsecure`、`mtu`、
+  上下行速率、tuic 拥塞控制等）；
+- 例如 `type=tcp` 节点上的 `host=/?Telegram` 这类多余参数不算区别；
+  但 `type=ws` 的 host / path 不同就是两个不同节点。
+- 输入去重之后，导出前还会再兜底去重一次；被合并的节点在结果里显示为
+  「重复节点（连接信息与另一节点相同）」，保证统计、报告、导出文件数字一致。
+- 格式检查（`/api/validate`）的「重复」统计不联网（不做 DNS 解析）；开始检测时才会解析域名。
+
+`start.bat` 启动后会用 **Windows 默认浏览器** 打开页面（`os.startfile`，严格走系统「默认应用」）。
+如果浏览器没弹出，脚本会提示手动复制 `http://localhost:5000/`；浏览器自身的崩溃（例如某些
+便携版 Chromium）与本工具无关。
+
+## 导出文件为什么是真实有效的？
 
 - 只导出**通过内核端到端验证**的节点；
 - 导出的 URI 只替换 `#fragment`（原始备注 + 评分标签），**URI 主体与验证时输入的原始 URI 逐字节一致**——REALITY 的 `pbk/sid/fp`、WireGuard 的私钥/公钥/address/mtu、SS 插件参数等都不会丢；
+- 写入前会先清掉备注里旧的评分标签（`name [23分 2786ms]` → `name`），再追加最新标签；所以把导出的文件原样再检测、再导出，名字不会越来越长；
 - 写入 `sub_*.txt` 前自检 `base64(valid 明文) == sub 内容`，不一致就不写出坏文件。
 
 ## CLI 用法

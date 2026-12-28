@@ -67,7 +67,7 @@ from .kernel_probe import active_pids, cleanup_active_kernels, speed_test  # noq
 from .netutil import fetch_subscription, mask_url                         # noqa: E402
 from .parsing import analyze_input, parse_subscription_checked            # noqa: E402
 from .pipeline import (                                                   # noqa: E402
-    apply_scores, build_report, dedupe_nodes, to_plain_list, to_v2rayn_subscription,
+    apply_scores, build_report, dedupe_nodes, dedupe_valid, to_plain_list, to_v2rayn_subscription,
 )
 
 # --------------------------------------------------------------------------
@@ -779,7 +779,9 @@ def _finalize(nodes: List, kernel_info: Dict[str, Any], opts: Dict[str, Any],
     global last_result, _job_parse_errors
 
     nodes = apply_scores(nodes)
-    working = [n for n in nodes if n.kernel_ok]
+    # 按「连接身份」再去重一次（同节点换名 / IP 与域名混用 / 参数顺序不同等），
+    # 被合并的重复节点会标记为「重复节点」，保证结果 / 报告 / 导出文件里的可用数一致。
+    working = dedupe_valid(nodes)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     # ---- TOP 排行 ----

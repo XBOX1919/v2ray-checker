@@ -119,6 +119,27 @@ def _request_shutdown(host: str, port: int) -> bool:
         return False
 
 
+def open_in_default_browser(url: str) -> bool:
+    """用系统默认浏览器打开 URL。
+
+    为什么不直接用 ``webbrowser.open``：Windows 下它可能按注册表顺序直接启动某个
+    已安装的 Chromium 内核浏览器（而不是系统默认浏览器），若那个浏览器本身有问题
+    就会弹出莫名奇妙的错误。这里优先用 ``os.startfile``（ShellExecute），
+    严格走 Windows「默认应用」设置；失败再依次兑底。
+    """
+    try:
+        if sys.platform == "win32" and hasattr(os, "startfile"):
+            os.startfile(url)              # noqa: S606 - 只是打开自己的本地地址
+            return True
+    except Exception:
+        pass
+    try:
+        import webbrowser
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
+
 # --------------------------------------------------------------------------
 # 启动
 # --------------------------------------------------------------------------
@@ -199,12 +220,12 @@ def start_service() -> int:
     print("· 首次使用请在界面「内核管理」下载 sing-box / xray")
     print("-----------------------------------------")
 
-    # 自动打开浏览器（失败不影响服务）
-    try:
-        import webbrowser
-        webbrowser.open(url)
-    except Exception:
-        pass
+    # 自动用系统默认浏览器打开（失败不影响服务）
+    opened = open_in_default_browser(url)
+    if opened:
+        print("· 已用系统默认浏览器打开检测页面（若未弹出，请手动复制上面的地址）")
+    else:
+        print("· 未能自动打开浏览器，请手动复制上面的地址到浏览器打开")
     return 0
 
 

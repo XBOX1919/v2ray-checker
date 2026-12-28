@@ -4,6 +4,37 @@
 
 ---
 
+## [3.0.1] — 2026-12-29
+
+### 修复
+
+- **启动脚本不再弹出浏览器错误**：`start.bat` 由 Python 的 `os.startfile` 严格调用
+  Windows 默认浏览器（不再走 `webbrowser` 的浏览器列表 —— 它可能直接拉起其它
+  Chromium 内核浏览器，如便携版 Helium 的 `chrome.exe`，该浏览器自身崩溃时会弹错误框）。
+  打不开时只提示手动复制地址，不影响服务启动。
+- **去重升级为「连接身份」比较**（`pipeline.identity_key` / `dedupe_nodes`）：
+  同一节点只是换了备注名、参数顺序不同、多了无效参数（例如 tcp 节点上的
+  `host=/?Telegram`）、或者同一服务器既有 IP 写法又有域名写法（域名会 DNS 解析成 IP 再比），
+  都视为同一个节点只检测一次。只比较真正影响连接的字段（协议、端口、认证信息、
+  该传输真正用到的 host/path/mode、TLS/REALITY 参数、SS 方法、插件等），
+  忽略备注、评分、`fp`、`alpn`、`allowInsecure`、`mtu`、上下行速率等客户端偏好项。
+  ws / h2 / xhttp 等传输的 host、path 不同仍算不同节点。
+- **导出前再兜底去重一次**（`dedupe_valid`）：被合并的重复节点标记为
+  「重复节点（连接信息与另一节点相同）」，结果 / 报告 / 导出文件里的可用数保持一致。
+- **节点名不再越叠越长**：导出前先清除备注末尾叠加的旧评分标签（支持多层
+  `[23分 2786ms] [66分 120ms]`），备注名最长 63 字符 + 省略号，再追加新的评分标签。
+  把导出结果再次导入检查 / 导出，名字里始终只有一个评分标签。
+- 格式检查（`/api/validate`）的重复统计不联网（不做 DNS 解析），保持纯本地快速响应；
+  真正开始检测时会做 DNS 解析后的身份去重。
+
+### 测试
+
+- 新增 11 个单元测试（共 60 个）：备注不同 / 参数顺序不同 / tcp 无效 host / ws host 不同 /
+  域名与 IP 同服务器 / `dedupe_valid` 标记 / 评分标签幂等 / 超长备注截断 /
+  默认浏览器打开（os.startfile 优先）。
+
+---
+
 ## [3.0.0] — 2026-12-28
 
 **项目结构重整 + 批量内核验证 + 内核切换 / 下载 + 全协议解析 + 取消节点数量上限**
@@ -73,6 +104,7 @@
 
 - 引入真实内核端到端验证（sing-box 优先、xray 兜底）与五级漏斗、综合评分排序
 
+[3.0.1]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.0.1
 [3.0.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.0.0
 [2.2.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v2.2.0
 [2.1.1]: https://github.com/taylormao/v2ray-checker/releases/tag/v2.1.1
