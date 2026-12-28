@@ -67,7 +67,9 @@ from .kernels import (                                                    # noqa
     KERNEL_INFO, KernelDownloadError, KernelNotFound, download_kernel,
     find_kernel, list_kernels,
 )
-from .kernel_probe import active_pids, cleanup_active_kernels, speed_test  # noqa: E402
+from .kernel_probe import (  # noqa: E402
+    active_pids, cleanup_active_kernels, cleanup_stale_tmpdirs, speed_test,
+)
 from .netutil import FetchError, fetch_subscription, mask_url              # noqa: E402
 from .parsing import analyze_input, parse_subscription_checked            # noqa: E402
 from .pipeline import (                                                   # noqa: E402
@@ -1215,6 +1217,11 @@ def install_exit_handlers() -> None:
 
 def main() -> int:
     install_exit_handlers()
+    # 上次异常退出可能留下含节点凭据的临时配置目录 → 启动时清理
+    try:
+        cleanup_stale_tmpdirs()
+    except Exception:
+        pass
     print(f"v2ray-checker {__version__} 节点检测服务")
     print(f"访问地址: http://localhost:{PORT}/")
     print(f"结果目录: {RESULT_DIR}")

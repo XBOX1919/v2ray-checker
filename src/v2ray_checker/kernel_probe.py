@@ -234,11 +234,42 @@ def _stop_proc(proc: Optional[subprocess.Popen], grace: float = 2.5) -> None:
 
 def _cleanup_dir(path: Path) -> None:
     """删除临时目录；Windows 上文件句柄刚关闭时可能短暂占用，重试几次。"""
-    for _ in range(8):
+    for _ in range(20):
         shutil.rmtree(path, ignore_errors=True)
         if not path.exists():
             return
-        _sleep(0.05)
+        _sleep(0.1)
+
+
+# 内核临时目录前缀（配置里含节点凭据，绝不能长期留在磁盘上）
+_TMP_PREFIXES = ("nodecfg_", "batch_", "fetchcfg_", "nodespeed_", "nodertt_")
+
+
+def cleanup_stale_tmpdirs(max_age: float = 0.0) -> int:
+    """清理上次运行遗留的内核临时目录（服务启动时调用）。
+
+    正常路径下每个临时目录都会在 finally 里删掉；但如果服务是被强杀 / 关窗 / 崩溃的，
+    finally 来不及执行，就会留下配置（含节点凭据）。启动时统一扫一遍。
+    :param max_age: 只清理超过这个秒数的目录（0 = 全部）
+    """
+    removed = 0
+    try:
+        entries = list(RUNTIME_TMP_DIR.iterdir())
+    except OSError:
+        return 0
+    now = time.time()
+    for d in entries:
+        try:
+            if not d.is_dir() or not d.name.startswith(_TMP_PREFIXES):
+                continue
+            if max_age and (now - d.stat().st_mtime) < max_age:
+                continue
+            shutil.rmtree(d, ignore_errors=True)
+            if not d.exists():
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def _clean_env() -> Dict[str, str]:

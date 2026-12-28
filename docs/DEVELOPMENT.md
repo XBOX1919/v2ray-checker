@@ -108,6 +108,14 @@
 - `fetch_with_channel()` 依次尝试候选，全部失败抛出带原因的 `FetchError`。
 - 旧的 `/api/check {urls: [...]}` 仍然兼容（等价于全部 `direct`，若带全局 `proxy` 则等价于 `proxy`）。
 
+前端保存语义（`templates/index.html`）：
+
+- `state.subs` 里的对象**不能被整体替换**（列表 DOM 的事件闭包持有对象引用）——
+  `saveSubs()` 成功后只原地回填服务端生成的 `id`，否则会出现「改了第二次不生效」。
+- `scheduleSaveSubs(true)` 立即保存（勾选/下拉/删除/通道节点），`scheduleSaveSubs(false)` 300ms 防抖（文本输入）；
+  `flushSubs()` 在点「开始检测订阅」前 await，确保 `/api/check` 读到的 `subscriptions.json` 是最新的。
+- 内核选择存在 `localStorage['v2checker.kernel']`（`auto | sing-box | xray`），由「内核管理」卡片里的分段按钮维护。
+
 ## 6. 内核下载与安装（`kernels.download_kernel`）
 
 1. `GET {GITHUB_API}/repos/{repo}/releases/latest`（或 `/releases/tags/{tag}`）取发布信息；
@@ -201,3 +209,5 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 - SSR 仅能解析与提示，无法做真实内核验证。
 - 出口 IP 防假阳性依赖 `www.cloudflare.com/cdn-cgi/trace`；若该地址不可达则跳过对比（不影响 204 判定）。
 - 进程回收只针对本进程启动的内核（`_ACTIVE_PROCS`）；旧版本或手工启动的进程请用 `stop.bat` 处理。
+- 服务被强杀 / 关窗时 `finally` 来不及删的临时目录（`nodecfg_*`、`batch_*`、`fetchcfg_*` 等，含节点凭据）
+  会在下次启动时由 `kernel_probe.cleanup_stale_tmpdirs()` 清理。

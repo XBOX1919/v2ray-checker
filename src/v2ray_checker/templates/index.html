@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>节点检测器 v3.1.0 · 真实内核验证</title>
+<title>节点检测器 v3.2.0 · 真实内核验证</title>
 <script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
 <style>
   :root {
@@ -291,50 +291,74 @@
   .file-actions { display: flex; gap: 6px; flex: 0 0 auto; }
 
   /* ---------- 订阅收藏 ---------- */
-  .sub-add { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
-  .sub-add-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .sub-add {
+    border: 1px solid var(--line); border-radius: 12px; background: #f8fafc;
+    padding: 12px; display: flex; flex-direction: column; gap: 9px; margin-bottom: 14px;
+  }
+  .sub-add-title { font-size: 12px; font-weight: 700; color: #475569; }
+  .sub-add-row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+  .sub-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); min-width: 0; }
+  .sub-field > span { padding-left: 2px; }
+  .sub-field.name { flex: 0 0 96px; }
+  .sub-field.mode { flex: 0 0 132px; }
+  .sub-field.grow { flex: 1 1 200px; }
   .sub-input, .sub-select {
     padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 8px;
-    background: #fbfcfe; font-size: 12.5px; color: var(--text); outline: none; min-width: 0;
+    background: #fff; font-size: 12.5px; color: var(--text); outline: none; min-width: 0; width: 100%;
   }
-  .sub-input:focus, .sub-select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); background: #fff; }
-  .sub-input.grow { flex: 1; }
-  .sub-select { cursor: pointer; flex: 0 0 auto; }
-  .sub-add-row .sub-input:not(.grow) { flex: 1 1 110px; width: auto; min-width: 0; }
-  .sub-add-row .sub-select { flex: 1 1 120px; }
-  .sub-add-row .btn { flex: 0 0 auto; margin-left: auto; }
+  .sub-input:focus, .sub-select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); }
+  .sub-select { cursor: pointer; }
+  .sub-add-btn { flex: 0 0 auto; padding: 7px 14px; }
   @media (max-width: 520px) {
-    .sub-add-row .sub-select, .sub-add-row .sub-input:not(.grow) { flex: 1 1 100%; }
-    .sub-add-row .btn { margin-left: 0; width: 100%; }
+    .sub-field.name, .sub-field.mode, .sub-field.grow { flex: 1 1 100%; }
+    .sub-add-btn { width: 100%; }
   }
-  .sub-list { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; padding-right: 2px; }
+  .sub-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .sub-list-title { font-size: 12px; font-weight: 700; color: #475569; }
+  .sub-list-tools { display: flex; align-items: center; gap: 6px; }
+  .save-state { font-size: 11px; color: var(--ok); margin-right: 4px; }
+  .save-state.dirty { color: var(--warn); }
+  .sub-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; padding-right: 2px; }
   .sub-item {
-    display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
-    border: 1px solid var(--line); border-radius: 10px; background: #fbfcfe;
+    display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 10px; background: #fff;
   }
-  .sub-item.disabled { opacity: .55; }
-  .sub-item-top { display: flex; align-items: center; gap: 8px; }
-  .sub-enable { width: 15px; height: 15px; accent-color: var(--primary); flex: 0 0 auto; }
-  .sub-name { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub-item.disabled { background: #fafbfd; }
+  .sub-item.disabled .sub-name, .sub-item.disabled .sub-url { opacity: .5; }
+  .sub-item-top { display: flex; align-items: flex-start; gap: 8px; }
+  .sub-enable { margin-top: 3px; width: 15px; height: 15px; accent-color: var(--primary); flex: 0 0 auto; cursor: pointer; }
+  .sub-title { flex: 1; min-width: 0; }
+  .sub-name { font-size: 13px; font-weight: 700; }
   .sub-host { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 6px; }
-  .sub-del { margin-left: auto; }
-  .sub-url { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-all; line-height: 1.45; }
-  .sub-item-bottom { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .sub-item-bottom .sub-select { padding: 4px 8px; font-size: 12px; }
-  .sub-item-bottom .sub-input { padding: 4px 8px; font-size: 12px; flex: 1; min-width: 140px; }
+  .sub-url { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-all; line-height: 1.45; margin-top: 2px; }
+  .sub-del {
+    flex: 0 0 auto; border: 0; background: transparent; color: var(--bad); cursor: pointer;
+    font-size: 12px; padding: 2px 8px; border-radius: 6px;
+  }
+  .sub-del:hover { background: var(--bad-soft); }
+  .sub-item-opts { display: flex; align-items: center; gap: 8px; padding-left: 23px; flex-wrap: wrap; }
+  .sub-item-opts .sub-select { padding: 4px 8px; font-size: 12px; flex: 0 0 auto; width: auto; }
+  .sub-item-opts .sub-input { padding: 4px 8px; font-size: 12px; flex: 1 1 160px; min-width: 0; }
   .sub-empty { padding: 18px 12px; text-align: center; color: var(--muted); font-size: 12px;
     border: 1px dashed var(--line-strong); border-radius: 10px; background: #f8fafc; }
-  details.sub-channel { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+  details.sub-channel { margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 8px; }
   details.sub-channel summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #475569; list-style: none; display: flex; align-items: center; gap: 6px; }
   details.sub-channel summary::-webkit-details-marker { display: none; }
   details.sub-channel summary::before { content: "▸"; color: var(--muted); }
   details.sub-channel[open] summary::before { transform: rotate(90deg); display: inline-block; }
   .sub-channel-hint { font-size: 11px; color: var(--muted); margin: 6px 0; line-height: 1.5; }
-  details.sub-channel .sub-input { width: 100%; font-family: var(--mono); font-size: 11px; }
-  .sub-mode-tag { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; font-weight: 600; }
-  .sub-mode-tag.direct { background: #eef2f9; color: #475569; }
-  .sub-mode-tag.proxy { background: var(--warn-soft); color: var(--warn); }
-  .sub-mode-tag.node { background: var(--ok-soft); color: var(--ok); }
+  details.sub-channel .sub-input { font-family: var(--mono); font-size: 11px; }
+
+  /* ---------- 内核切换（内核管理卡片内） ---------- */
+  .ksw { display: inline-flex; background: #eef1f7; border-radius: 9px; padding: 3px; gap: 2px; }
+  .ksw button {
+    border: 0; background: transparent; padding: 5px 14px; border-radius: 7px;
+    font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer;
+  }
+  .ksw button.active { background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
+  .ksw button:disabled { opacity: .5; cursor: not-allowed; }
+  .ksw-hint { font-size: 11px; color: var(--muted); margin: 6px 0 10px; }
+  .kernel-current { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); }
 
   /* ---------- toast & overlay ---------- */
   .toast-wrap { position: fixed; top: 18px; right: 18px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 36px)); }
@@ -367,7 +391,7 @@
     <div class="brand">
       <div class="logo">V</div>
       <div>
-        <h1>节点检测器 <span class="ver">v3.1.0</span></h1>
+        <h1>节点检测器 <span class="ver">v3.2.0</span></h1>
         <p>真实内核端到端验证 · 只导出真正可用的节点</p>
       </div>
     </div>
@@ -403,29 +427,40 @@
 
         <div id="paneUrls" class="hidden">
           <div class="sub-add">
+            <div class="sub-add-title">添加订阅</div>
             <div class="sub-add-row">
-              <input id="subName" class="sub-input" placeholder="备注名（可选）" maxlength="60">
-              <input id="subUrl" class="sub-input grow" placeholder="订阅链接 https://..." spellcheck="false">
+              <label class="sub-field name"><span>备注</span>
+                <input id="subName" class="sub-input" maxlength="60" placeholder="可选">
+              </label>
+              <label class="sub-field grow"><span>订阅链接</span>
+                <input id="subUrl" class="sub-input" placeholder="https://..." spellcheck="false">
+              </label>
             </div>
             <div class="sub-add-row">
-              <select id="subMode" class="sub-select" title="拉取方式">
-                <option value="direct">直连（不走代理）</option>
-                <option value="proxy">走代理</option>
-                <option value="node">走已验证节点</option>
-              </select>
-              <input id="subProxy" class="sub-input" placeholder="代理地址（可留空）" spellcheck="false">
-              <button class="btn primary-ghost small" id="btnAddSub">添加订阅</button>
+              <label class="sub-field mode"><span>拉取方式</span>
+                <select id="subMode" class="sub-select">
+                  <option value="direct">直连</option>
+                  <option value="proxy">走代理</option>
+                  <option value="node">走已验证节点</option>
+                </select>
+              </label>
+              <label class="sub-field grow"><span>代理地址（仅「走代理」需要，留空用全局）</span>
+                <input id="subProxy" class="sub-input" placeholder="http://127.0.0.1:10808" spellcheck="false">
+              </label>
+              <button class="btn primary sub-add-btn" id="btnAddSub">＋ 添加订阅</button>
             </div>
           </div>
 
-          <div class="sub-list" id="subList"></div>
-          <div class="field-foot">
-            <span id="subCount">0 个订阅</span>
-            <span>
+          <div class="sub-list-head">
+            <span class="sub-list-title">已保存的订阅 <span class="muted" id="subCount">0 个</span></span>
+            <span class="sub-list-tools">
+              <span class="save-state" id="subSaveState"></span>
+              <button class="link-btn" id="btnSaveSubs">立即保存</button>
               <button class="link-btn" id="btnSubAll">全选</button>
               <button class="link-btn" id="btnSubNone">全不选</button>
             </span>
           </div>
+          <div class="sub-list" id="subList"></div>
 
           <details class="sub-channel">
             <summary>通道节点（「走已验证节点」时使用）</summary>
@@ -442,13 +477,6 @@
         <details class="settings">
           <summary>检测设置 <span class="summary-hint">修改后自动保存</span></summary>
           <div class="grid-2">
-            <label class="field"><span>验证内核（可切换）</span>
-              <select id="optKernel">
-                <option value="auto">自动（sing-box 优先）</option>
-                <option value="sing-box">sing-box（协议最全）</option>
-                <option value="xray">xray（支持 XHTTP / kcp）</option>
-              </select>
-            </label>
             <label class="field"><span>全局订阅代理（「走代理」未填地址时用）</span><input id="optProxy" type="text" value="http://127.0.0.1:10808" placeholder="none 表示直连"></label>
             <label class="field"><span>连接超时（秒）</span><input id="optTimeout" type="number" min="1" max="15" step="1" value="4"></label>
             <label class="field"><span>并发数（L2/L3）</span><input id="optWorkers" type="number" min="1" max="128" step="1" value="30"></label>
@@ -495,8 +523,14 @@
       <section class="card">
         <div class="card-head">
           <h2>内核管理</h2>
-          <span class="muted">检测设置里可切换内核</span>
+          <span class="muted">切换验证内核 · 下载最新版</span>
         </div>
+        <div class="ksw" id="kernelSwitch" role="radiogroup" aria-label="验证内核">
+          <button type="button" data-kernel="auto">自动</button>
+          <button type="button" data-kernel="sing-box">sing-box</button>
+          <button type="button" data-kernel="xray">xray</button>
+        </div>
+        <p class="ksw-hint" id="kernelSwitchHint">自动：优先 sing-box，没有则用 xray</p>
         <div class="kernel-list" id="kernelList"><div class="empty-block small">正在读取内核状态…</div></div>
         <div class="kernel-dl hidden" id="kernelDl">
           <div class="kernel-dl-head"><span id="kernelDlText">—</span><span id="kernelDlPct">0%</span></div>
@@ -567,7 +601,7 @@
     </div>
   </section>
 
-  <footer class="foot">v2ray-checker v3.1.0 · 本地运行 · 默认仅监听 127.0.0.1 · 仅用于自查自用的节点可用性验证</footer>
+  <footer class="foot">v2ray-checker v3.2.0 · 本地运行 · 默认仅监听 127.0.0.1 · 仅用于自查自用的节点可用性验证</footer>
 </div>
 
 <div class="overlay hidden" id="shutdownOverlay">
@@ -597,9 +631,11 @@
     kernelDl: null,
     subs: [],
     channelNode: '',
+    kernel: 'auto',
   };
 
-  const SETTING_IDS = ['optTimeout', 'optWorkers', 'optKernelTimeout', 'optProxy', 'optSpeed', 'optTop', 'optSpeedSeconds', 'optKernel', 'optBatchSize'];
+  const SETTING_IDS = ['optTimeout', 'optWorkers', 'optKernelTimeout', 'optProxy', 'optSpeed', 'optTop', 'optSpeedSeconds', 'optBatchSize'];
+  const KERNEL_KEY = 'v2checker.kernel';
 
   // ---------------- toast ----------------
   function toast(message, type, ms) {
@@ -664,7 +700,7 @@
       top: Number($('optTop').value) || 10,
       speed_seconds: Number($('optSpeedSeconds').value) || 6,
       batch_size: Number($('optBatchSize').value) || 24,
-      kernel: $('optKernel').value || 'auto',
+      kernel: state.kernel || 'auto',
       proxy: ($('optProxy').value || '').trim() || 'none',
     };
   }
@@ -677,6 +713,11 @@
     $('paneNodes').classList.toggle('hidden', state.mode !== 'nodes');
     $('paneUrls').classList.toggle('hidden', state.mode !== 'urls');
     $('btnStart').textContent = state.mode === 'nodes' ? '开始检测节点' : '开始检测订阅';
+    try {
+      // 记住当前标签页：刷新/重开页面还停在同一个标签
+      if (state.mode === 'urls') history.replaceState(null, '', '#urls');
+      else if (location.hash === '#urls') history.replaceState(null, '', location.pathname);
+    } catch (e) { /* ignore */ }
     updateCounts();
   }
 
@@ -787,6 +828,15 @@
       top.appendChild(el('span', 'kernel-name', k.label));
       top.appendChild(el('span', 'kernel-badge ' + (k.installed ? 'on' : 'off'),
         k.installed ? ('已安装 v' + k.version) : '未安装'));
+      if ((state.kernel || 'auto') === k.kind) {
+        top.appendChild(el('span', 'kernel-current', '当前验证内核'));
+      } else if ((state.kernel || 'auto') === 'auto' && k.installed && !top.querySelector('.kernel-current')) {
+        // 自动模式下：第一个已安装的内核就是实际使用的那个
+        const firstInstalled = state.kernels.find(function (x) { return x.installed; });
+        if (firstInstalled && firstInstalled.kind === k.kind) {
+          top.appendChild(el('span', 'kernel-current', '自动使用'));
+        }
+      }
       row.appendChild(top);
 
       const meta = el('div', 'kernel-meta');
@@ -888,8 +938,85 @@
   }
 
   // ---------------- 订阅收藏（保存链接 + 每条自己的拉取方式） ----------------
+  // 保存策略：
+  //   · 勾选 / 下拉 / 通道节点 / 删除 / 添加 —— 立即保存
+  //   · 文本框输入 —— 300ms 防抖后自动保存，失焦（change）立即保存
+  //   · 点「开始检测」前会 await flushSubs()，确保服务端拿到的是最新配置
+  //   · 右上角有「未保存… / 保存中… / 已保存 ✓ / 保存失败」状态 + 「立即保存」按钮
+  let subSaveTimer = null;
+  let subSaving = null;
+  let subDirty = false;
+
   function subHost(url) {
     try { return new URL(url).hostname; } catch (e) { return ''; }
+  }
+
+  function setSubSaveState(text, cls) {
+    const node = $('subSaveState');
+    if (!node) return;
+    node.textContent = text || '';
+    node.className = 'save-state' + (cls ? ' ' + cls : '');
+  }
+
+  function scheduleSaveSubs(immediate) {
+    subDirty = true;
+    setSubSaveState('未保存…', 'dirty');
+    if (immediate) { saveSubs(false); return; }
+    if (subSaveTimer) clearTimeout(subSaveTimer);
+    subSaveTimer = setTimeout(function () { subSaveTimer = null; saveSubs(false); }, 300);
+  }
+
+  async function saveSubs(showToast) {
+    if (subSaveTimer) { clearTimeout(subSaveTimer); subSaveTimer = null; }
+    if (subSaving) { try { await subSaving; } catch (e) { /* 忽略 */ } }
+    const payload = { items: state.subs, channel_node: state.channelNode };
+    subDirty = false;
+    setSubSaveState('保存中…', 'dirty');
+    subSaving = (async function () {
+      try {
+        const data = await api('/api/subscriptions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (data && Array.isArray(data.items)) {
+          // 注意：不能把 state.subs 换成服务端返回的新数组 —— 列表里每个 DOM 事件的闭包
+          // 都持有旧对象引用，换掉后再次修改会改到旧对象上（表现为「改了没生效」）。
+          // 这里只回填服务端生成的 id（新增的订阅需要它），其余以本地为准、对象保持同一个。
+          if (data.items.length === state.subs.length) {
+            let needRender = false;
+            data.items.forEach(function (it, i) {
+              if (!state.subs[i].id && it.id) {
+                state.subs[i].id = it.id;
+                needRender = true;
+              }
+            });
+            if (needRender) renderSubs();
+          } else {
+            state.subs = data.items;
+            renderSubs();
+          }
+        }
+        setSubSaveState('已保存 ✓');
+        if (showToast) toast('订阅已保存', 'success', 1400);
+        return true;
+      } catch (e) {
+        subDirty = true;
+        setSubSaveState('保存失败', 'dirty');
+        toast('订阅保存失败：' + (e.message || e), 'error');
+        return false;
+      } finally {
+        subSaving = null;
+      }
+    })();
+    return subSaving;
+  }
+
+  // 开始检测 / 刷新前调用：把还没落盘的改动立刻存掉
+  async function flushSubs() {
+    if (subDirty || subSaving || subSaveTimer) {
+      await saveSubs(false);
+    }
   }
 
   function renderSubs() {
@@ -897,13 +1024,14 @@
     box.innerHTML = '';
     if (!state.subs.length) {
       box.appendChild(el('div', 'sub-empty',
-        '还没有保存的订阅。在上面填好链接点「添加订阅」，之后每次打开页面都会保留（含每条的拉取方式）。'));
+        '还没有保存的订阅。在上面填好链接点「＋ 添加订阅」，之后每次打开页面都会保留（含每条的拉取方式）。'));
       updateCounts();
       return;
     }
     state.subs.forEach(function (s) {
       const item = el('div', 'sub-item' + (s.enabled ? '' : ' disabled'));
 
+      // ---- 第一行：勾选 + 备注名/域名 + 完整链接 + 删除 ----
       const top = el('div', 'sub-item-top');
       const cb = document.createElement('input');
       cb.type = 'checkbox';
@@ -913,22 +1041,31 @@
       cb.addEventListener('change', function () {
         s.enabled = cb.checked;
         item.classList.toggle('disabled', !s.enabled);
-        scheduleSaveSubs();
         updateCounts();
+        scheduleSaveSubs(true);
       });
       top.appendChild(cb);
-      top.appendChild(el('span', 'sub-name', s.name || subHost(s.url) || '订阅'));
-      top.appendChild(el('span', 'sub-host', subHost(s.url)));
-      const del = el('button', 'btn danger-ghost small sub-del', '删除');
+
+      const title = el('div', 'sub-title');
+      const line = el('div');
+      line.appendChild(el('span', 'sub-name', s.name || subHost(s.url) || '订阅'));
+      line.appendChild(el('span', 'sub-host', subHost(s.url)));
+      title.appendChild(line);
+      title.appendChild(el('div', 'sub-url', s.url));
+      top.appendChild(title);
+
+      const del = el('button', 'sub-del', '删除');
+      del.type = 'button';
+      del.title = '删除这个订阅';
       del.addEventListener('click', function () { deleteSub(s.id); });
       top.appendChild(del);
       item.appendChild(top);
 
-      item.appendChild(el('div', 'sub-url', s.url));
-
-      const bottom = el('div', 'sub-item-bottom');
+      // ---- 第二行：拉取方式 + 代理地址（仅「走代理」时显示） ----
+      const opts = el('div', 'sub-item-opts');
       const sel = document.createElement('select');
       sel.className = 'sub-select';
+      sel.title = '拉取方式';
       [['direct', '直连'], ['proxy', '走代理'], ['node', '走已验证节点']].forEach(function (o) {
         const opt = document.createElement('option');
         opt.value = o[0];
@@ -936,11 +1073,11 @@
         sel.appendChild(opt);
       });
       sel.value = s.mode || 'direct';
-      bottom.appendChild(sel);
+      opts.appendChild(sel);
 
       const proxy = document.createElement('input');
       proxy.className = 'sub-input';
-      proxy.placeholder = '代理地址（留空用全局）';
+      proxy.placeholder = '代理地址（留空用全局代理）';
       proxy.spellcheck = false;
       proxy.value = s.proxy || '';
       function syncProxy() {
@@ -949,42 +1086,17 @@
       sel.addEventListener('change', function () {
         s.mode = sel.value;
         syncProxy();
-        scheduleSaveSubs();
+        scheduleSaveSubs(true);
       });
-      proxy.addEventListener('input', function () { s.proxy = proxy.value.trim(); scheduleSaveSubs(); });
+      proxy.addEventListener('input', function () { s.proxy = proxy.value.trim(); scheduleSaveSubs(false); });
+      proxy.addEventListener('change', function () { s.proxy = proxy.value.trim(); scheduleSaveSubs(true); });
       syncProxy();
-      bottom.appendChild(proxy);
-      item.appendChild(bottom);
+      opts.appendChild(proxy);
+      item.appendChild(opts);
 
       box.appendChild(item);
     });
     updateCounts();
-  }
-
-  let subSaveTimer = null;
-
-  function scheduleSaveSubs() {
-    if (subSaveTimer) clearTimeout(subSaveTimer);
-    subSaveTimer = setTimeout(function () { subSaveTimer = null; saveSubs(true); }, 500);
-  }
-
-  async function saveSubs(silent) {
-    try {
-      const data = await api('/api/subscriptions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: state.subs, channel_node: state.channelNode }),
-      });
-      if (data && Array.isArray(data.items)) {
-        const changed = data.items.length !== state.subs.length ||
-          data.items.some(function (it, i) { return it.id !== state.subs[i].id; });
-        state.subs = data.items;
-        if (changed) renderSubs();
-      }
-      if (!silent) toast('订阅已保存', 'success', 1400);
-    } catch (e) {
-      toast('订阅保存失败：' + (e.message || e), 'error');
-    }
   }
 
   async function loadSubs() {
@@ -994,12 +1106,13 @@
       state.channelNode = data.channel_node || '';
       $('optChannelNode').value = state.channelNode;
       renderSubs();
+      setSubSaveState('');
     } catch (e) { /* ignore */ }
   }
 
   function addSub() {
     const url = ($('subUrl').value || '').trim();
-    if (!url) { toast('请填写订阅链接', 'warn'); return; }
+    if (!url) { toast('请填写订阅链接', 'warn'); $('subUrl').focus(); return; }
     if (!/^https?:\/\//i.test(url)) { toast('订阅链接应以 http:// 或 https:// 开头', 'warn'); return; }
     if (state.subs.some(function (s) { return s.url === url; })) { toast('这个订阅已经在列表里了', 'warn'); return; }
     const mode = $('subMode').value || 'direct';
@@ -1032,7 +1145,34 @@
   function setAllSubs(flag) {
     state.subs.forEach(function (s) { s.enabled = flag; });
     renderSubs();
-    scheduleSaveSubs();
+    scheduleSaveSubs(true);
+  }
+
+  // ---------------- 内核切换（在内核管理卡片里） ----------------
+  const KERNEL_HINTS = {
+    auto: '自动：优先 sing-box，没有则用 xray',
+    'sing-box': 'sing-box：协议最全（Hysteria2 / TUIC / AnyTLS / ShadowTLS / Hysteria 等）',
+    xray: 'xray：支持 sing-box 不支持的 xhttp / kcp 传输；对 VLESS / VMess / Trojan / SS / WireGuard 同样适用',
+  };
+
+  function setKernel(kind) {
+    const k = (kind === 'sing-box' || kind === 'xray') ? kind : 'auto';
+    state.kernel = k;
+    try { localStorage.setItem(KERNEL_KEY, k); } catch (e) { /* ignore */ }
+    renderKernelSwitch();
+    renderKernels(state.kernels);
+  }
+
+  function renderKernelSwitch() {
+    const wrap = $('kernelSwitch');
+    if (!wrap) return;
+    wrap.querySelectorAll('button').forEach(function (b) {
+      const on = (b.getAttribute('data-kernel') || 'auto') === (state.kernel || 'auto');
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    const hint = $('kernelSwitchHint');
+    if (hint) hint.textContent = KERNEL_HINTS[state.kernel || 'auto'] || '';
   }
 
   // ---------------- status ----------------
@@ -1415,6 +1555,10 @@
     let endpoint = '/api/check_nodes';
     let payload;
 
+    if (state.mode === 'urls') {
+      await flushSubs();          // 确保服务端拿到的是刚改过的最新订阅配置
+    }
+
     if (state.mode === 'nodes') {
       const nodes = $('nodeInput').value.split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
       if (!nodes.length) { toast('请先粘贴至少一个节点 URI', 'warn'); return; }
@@ -1583,11 +1727,32 @@
     $('btnFormatCheck').addEventListener('click', runFormatCheck);
     $('btnAddSub').addEventListener('click', addSub);
     $('subUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') addSub(); });
+    $('subName').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('subUrl').focus(); });
     $('btnSubAll').addEventListener('click', () => setAllSubs(true));
     $('btnSubNone').addEventListener('click', () => setAllSubs(false));
+    $('btnSaveSubs').addEventListener('click', () => saveSubs(true));
+    $('optChannelNode').addEventListener('input', () => {
+      state.channelNode = ($('optChannelNode').value || '').trim();
+      scheduleSaveSubs(false);
+    });
     $('optChannelNode').addEventListener('change', () => {
       state.channelNode = ($('optChannelNode').value || '').trim();
-      saveSubs(true);
+      scheduleSaveSubs(true);
+    });
+    $('kernelSwitch').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-kernel]');
+      if (btn) setKernel(btn.getAttribute('data-kernel'));
+    });
+    window.addEventListener('beforeunload', () => {
+      // 页面关闭前把未落盘的订阅改动尽量发出去（keepalive 允许在卸载期间发送）
+      if (!subDirty && !subSaveTimer) return;
+      try {
+        fetch('/api/subscriptions', {
+          method: 'POST', keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: state.subs, channel_node: state.channelNode }),
+        });
+      } catch (e) { /* ignore */ }
     });
     $('btnStart').addEventListener('click', startCheck);
     $('btnStop').addEventListener('click', stopCheck);
@@ -1602,9 +1767,15 @@
   }
 
   loadSettings();
+  try {
+    const savedKernel = localStorage.getItem(KERNEL_KEY);
+    if (savedKernel === 'sing-box' || savedKernel === 'xray' || savedKernel === 'auto') state.kernel = savedKernel;
+  } catch (e) { /* ignore */ }
   bindEvents();
+  renderKernelSwitch();
   loadSubs();
-  setMode('nodes');
+  // 支持 #urls 深链：直接打开「订阅链接」标签页
+  setMode(location.hash === '#urls' ? 'urls' : 'nodes');
   pollStatus();
   setInterval(pollStatus, 1500);
   loadResults();
