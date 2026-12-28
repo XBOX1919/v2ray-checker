@@ -78,18 +78,27 @@
 
 `build_xray_config(node, port, major=...)` 会按 major 输出两套格式。
 
-## 5. 内核下载与安装（`kernels.download_kernel`）
+## 5. 启停脚本（`launcher.py`）
+
+- `start.bat` / `stop.bat` 只做 ASCII 的最小包装（设置 `PYTHONPATH=src` 后调用 `python -m v2ray_checker.launcher [--stop]`），
+  中文提示全部由 Python 打印 —— 避免 cmd.exe 在 `chcp 65001` 下解析多字节字符的已知缺陷。
+- `start_service`：端口已在监听则直接提示；否则用独立进程标志拉起 `python -m v2ray_checker`，
+  轮询端口就绪（最多 25s），打印访问地址并尝试打开浏览器。
+- `stop_service`：先 POST `/api/shutdown`，等待端口退出；不响应时用 `netstat` 找监听 PID 再 `taskkill /F /T` 兜底。
+
+## 6. 内核下载与安装（`kernels.download_kernel`）
 
 1. `GET {GITHUB_API}/repos/{repo}/releases/latest`（或 `/releases/tags/{tag}`）取发布信息；
 2. 按平台 / 架构匹配资产文件名后缀（见 `_ASSET_SUFFIX`），只接受 GitHub 域名下的 https 地址；
-3. 流式下载（进度回调 → Web `socketio.emit("kernel_download")`）；
+3. 流式下载到 `temp/.kernel_dl_<kind>.part`（进度回调 → Web `socketio.emit("kernel_download")`），
+   中途断开用 `Range: bytes=已下载-` 续传（`netutil.download_to_file`，最多 3 次）；
 4. 若 API 提供了 `digest: sha256:...`，校验安装包字节；
 5. 白名单解压（只取 exe / dll / LICENSE），拒绝任何路径（防 Zip Slip）与超大文件；
 6. 安装前 `kernel_probe.stop_all_kernels()`（只结束本工具登记的内核），旧文件备份为 `.old`，
    写入新文件后运行 `<exe> version` 验证；失败自动回滚；
 7. 结果写入 `bin/`，清空版本缓存；下次 `find_kernel` 即可见。
 
-## 6. 解析与格式检查
+## 7. 解析与格式检查
 
 - `parse_uri_checked(uri) -> (NodeSpec | None, error)`：返回 `error == ""` 且 `node is None` 表示应忽略（空行、普通 http 链接）。
 - 支持 scheme：`vless vmess trojan ss ssr hysteria hysteria2/hy2 tuic wireguard/wg anytls shadowtls socks/socks5 http/https`。
@@ -100,7 +109,7 @@
   uuid、flow、REALITY `pbk`（43 位 base64url）/`sid`（偶数 hex ≤16）、SS 加密方式白名单、
   VMess 加密方式、Hysteria2 obfs、ShadowTLS 版本、TLS 节点必须有 SNI/Host、SSR 明确拒绝等。
 
-## 7. 如何新增一个协议
+## 8. 如何新增一个协议
 
 1. `pipeline.py`：`SCHEME_TO_TYPE`、`KNOWN_PROTOCOLS`、`NodeSpec` 字段（如有）、`validate_spec` 校验分支、`to_uri()` 兜底分支；
 2. `parsing.py`：写 `parse_xxx(uri) -> NodeSpec`，注册到 `_PARSERS`；
@@ -109,7 +118,7 @@
 5. `tests/test_parsing.py` 加样例；`tests/test_kernel_configs.py` 的 `_samples()` 加节点，
    跑一遍真实内核 `check` 校验。
 
-## 8. Web 接口契约
+## 9. Web 接口契约
 
 | 接口 | 说明 |
 |---|---|
@@ -129,7 +138,7 @@
 前端状态机：`state.running` 由每 1.5s 的 `/api/status` 轮询与 Socket `status` 共同驱动；
 按钮可用性统一在 `updateButtons()` 里根据 `running / starting / shutdown / kernelDl.running` 计算。
 
-## 9. 测试
+## 10. 测试
 
 ```bash
 PYTHONPATH=src python -m unittest discover -s tests -v
@@ -143,11 +152,13 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `test_kernels.py` | 能力矩阵、资产匹配、URL 校验、白名单解压、安装失败回滚 |
 | `test_funnel.py` | 进度计数、停止信号、WireGuard 跳过 TCP、L2 失败归因 |
 | `test_web_api.py` | 全部 HTTP 接口、安全响应头、目录穿越拦截、清空 |
+| `test_netutil.py` | 本地 HTTP 服务模拟 CDN 断线：Range 断点续传、max_bytes、空响应 |
+| `test_launcher.py` | netstat 解析、端口探测、服务未运行时 stop 直接返回 |
 
 > 注意：`test_web_api.py` 导入 `web` 时会执行 `eventlet.monkey_patch()`。因此测试里不要用
 > `os.fdopen`（Windows 下 eventlet 的 green fdopen 不可用），临时文件用 `open()` 读写。
 
-## 10. 已知限制与注意事项
+## 11. 已知限制与注意事项
 
 - xray v26 移除了 `allowInsecure`：自签证书节点用 xray 验证可能失败（sing-box 不受影响）。
 - sing-box 不支持 `xhttp` / `kcp`；xray 不支持 `hysteria2` / `tuic` / `anytls` / `shadowtls` / `hysteria`。

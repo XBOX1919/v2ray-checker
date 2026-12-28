@@ -48,7 +48,8 @@
 ### 删除（历史遗留文件）
 
 - 1.0 版遗留：`app.py`、`check_subscription.py`（只做端口检测，假阳性严重）
-- 旧启动脚本：`start_20260822_*.bat`、`stop_20260822_*.bat`、`start_v2_clean.bat`、`start_v2.bat`、`stop_v2.bat`
+- 旧启动脚本：`start_20260822_*.bat`、`stop_20260822_*.bat`、`start_v2_clean.bat`、`start_v2.bat`、`stop_v2.bat`；
+  `wait_port.py` 的端口探测并入 `launcher.py`（批处理不再直接输出中文，避免 cmd.exe 的 UTF-8 解析缺陷）
 - 脚手架示例：`src/main.py`、`v2ray_checker_1_0_0` 旧包目录、`OPTIMIZATION.md`、`订阅检测脚本.lnk`
 - 重复内核副本：`bin/sing_box/`、`bin/xray/`（与 `bin/*.exe` 重复；内核二进制本身已 gitignore）
 - 根目录下旧版 `templates/`、`static/` 副本（已移入包内）

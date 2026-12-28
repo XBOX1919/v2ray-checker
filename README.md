@@ -169,7 +169,7 @@ v2ray-checker/
 │   ├── funnel.py                五级漏斗编排
 │   ├── cli.py                   命令行入口
 │   ├── web.py                   Flask + Socket.IO Web 服务
-│   ├── launcher.py / wait_port.py  后台启动与端口探测
+│   ├── launcher.py              后台启动 / 停止服务（独立进程、等待就绪、打开浏览器）
 │   ├── templates/index.html     Web 界面
 │   └── static/js/socket.io.min.js
 ├── tests/                       单元测试（unittest）
