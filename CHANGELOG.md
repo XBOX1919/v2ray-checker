@@ -4,6 +4,20 @@
 
 ---
 
+## [3.4.2] — 2026-12-29
+
+### 问题修复
+
+- **vmess 节点导出后客户端只识别出极少几条**：`NodeSpec.with_score_tag()` 对所有协议统一在
+  `vmess://<base64>` 后追加 `#备注`，而 vmess 链接是 base64(JSON)，v2rayN 等客户端会把整段
+  （含 `#...`）拿去 base64 解码导致失败并丢弃该行；一批结果里只有 vless/socks 等 2 条能被导入。
+  现在 vmess 改为只更新 JSON 内的 `ps` 字段（保留 `fp`/`alpn` 等原始字段）后重新 base64，
+  不再追加 `#`；备注旧评分标签仍会被清理，重复导入导出不会叠加。
+- 新增 `tests/test_pipeline.py::VmessExportTest`（5 个用例）：ps 写入评分标签且无 `#`、
+  兼容旧输入 `vmess://...#备注`、重复导出不叠标签、明文与订阅一致、无 raw 时重建 JSON 也正确。
+
+---
+
 ## [3.4.1] — 2026-12-29
 
 ### 问题修复
@@ -281,6 +295,7 @@
 
 - 引入真实内核端到端验证（sing-box 优先、xray 兜底）与五级漏斗、综合评分排序
 
+[3.4.2]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.4.2
 [3.4.1]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.4.1
 [3.4.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.4.0
 [3.3.1]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.3.1

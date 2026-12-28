@@ -1,9 +1,9 @@
-# v2ray-checker 3.4.1 — 真实内核验证版节点检测
+# v2ray-checker 3.4.2 — 真实内核验证版节点检测
 
 > 端口能通 ≠ 节点能用。本工具用 **sing-box / xray 真实代理内核**建隧道，拿到目标站的真实响应才算通过。
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-3.4.1-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.4.2-blue.svg)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 订阅节点检测工具：输入订阅链接或节点列表，输出**真正能用**的节点并按综合评分排序。
@@ -32,7 +32,7 @@
 | **节点名不越叠越长** | 导出前先清除备注末尾的旧评分标签再写入新标签，备注名最长 63 字符 + `…`；导出结果再次导入检测，名字不会叠加变长 |
 | **格式检查** | 按 v2rayN / Xray 共享链接规范逐行检查，给出协议分布与不合格原因（不泄露凭据） |
 | **协议覆盖全** | VLESS（含 REALITY）、VMess、Trojan、Shadowsocks（含插件）、Hysteria、Hysteria2、TUIC、WireGuard、AnyTLS、ShadowTLS、SOCKS、HTTP；SSR 可识别并明确提示内核不支持 |
-| **导出真实可用** | 导出的 URI 主体与通过验证的原始输入逐字节一致（只替换 `#备注+评分`）；写入前做 base64 自检 |
+| **导出真实可用** | 导出的 URI 主体与通过验证的原始输入逐字节一致（非 vmess 只替换 `#备注+评分`；vmess 只改写 base64 JSON 的 `ps` 备注字段，不追加 `#`，兼容 v2rayN）；写入前做 base64 自检 |
 | **安全默认** | 只监听 `127.0.0.1`；下载接口防目录穿越；CSP / nosniff / 同源 Socket.IO；关闭服务只回收本工具启动的内核 |
 | **204 目标可配置** | 默认 gstatic，界面 / CLI / 环境变量可切换为内置公开 204 地址或自定义 http(s) 地址；内置地址均经并发可用性验证 |
 | **资源回收** | 内核进程登记 + finally 回收 + 临时目录重试删除，检测完不留垃圾目录、不残留进程 |
@@ -195,7 +195,7 @@ Linux / macOS 没有 `.bat` 脚本，直接 `python -m v2ray_checker` 启动即�
 ## 导出文件为什么是真实有效的？
 
 - 只导出**通过内核端到端验证**的节点；
-- 导出的 URI 只替换 `#fragment`（原始备注 + 评分标签），**URI 主体与验证时输入的原始 URI 逐字节一致**——REALITY 的 `pbk/sid/fp`、WireGuard 的私钥/公钥/address/mtu、SS 插件参数等都不会丢；
+- 导出的 URI 只替换备注（非 vmess 为 `#fragment`，**vmess 写入 base64(JSON) 的 `ps` 字段，不追加 `#`**，否则 v2rayN 等客户端会把整行当坏节点丢弃），**连接参数与验证时输入的原始 URI 逐字节一致**——REALITY 的 `pbk/sid/fp`、WireGuard 的私钥/公钥/address/mtu、SS 插件参数等都不会丢；
 - 写入前会先清掉备注里旧的评分标签（`name [23分 2786ms]` → `name`），再追加最新标签；所以把导出的文件原样再检测、再导出，名字不会越来越长；
 - 写入 `sub_*.txt` 前自检 `base64(valid 明文) == sub 内容`，不一致就不写出坏文件。
 

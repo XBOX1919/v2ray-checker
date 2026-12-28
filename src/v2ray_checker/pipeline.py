@@ -1,8 +1,9 @@
 """节点数据模型、格式校验、评分与导出格式。
 
-所有协议解析后的结果统一归一到 :class:`NodeSpec`。导出的每一行只重写 ``#fragment``
-（备注 + 评分标签），URI 主体与通过内核验证的原始输入逐字节一致，避免丢失
-REALITY / WireGuard / 插件等参数。
+所有协议解析后的结果统一归一到 :class:`NodeSpec`。导出的每一行只重写备注 / 评分标签：
+非 vmess 协议替换 ``#fragment``（URI 主体与通过内核验证的原始输入逐字节一致）；
+vmess 把评分标签写入 base64(JSON) 的 ``ps`` 字段（不追加 ``#``，兼容 v2rayN 等客户端），
+避免丢失 REALITY / WireGuard / 插件等参数。
 """
 
 from __future__ import annotations
@@ -329,11 +330,38 @@ class NodeSpec:
         return (f"{self.type}://{quote(auth or '', safe='')}"
                 f"@{self.address}:{self.port}?{'&'.join(q)}#{frag}")
 
+    def _vmess_payload(self) -> Dict[str, Any]:
+        """取 vmess 原始 JSON 字典（保留 fp/alpn 等未知字段）；解析失败时按字段重建最小 JSON。"""
+        body = ""
+        for candidate in (self.raw, self.to_uri()):
+            c = (candidate or "").strip()
+            if c.lower().startswith("vmess://"):
+                body = c[len("vmess://"):].split("#", 1)[0].strip()
+                if body:
+                    try:
+                        loaded = json.loads(
+                            base64.b64decode(body + "=" * (-len(body) % 4)).decode("utf-8", "replace")
+                        )
+                        if isinstance(loaded, dict) and loaded:
+                            return loaded
+                    except Exception:
+                        continue
+        return {
+            "v": "2", "ps": self.remark or f"{self.address}:{self.port}",
+            "add": self.address, "port": str(self.port), "id": self.uuid,
+            "aid": str(self.aid or 0), "scy": self.security or "auto",
+            "net": self.network or "tcp", "type": "none",
+            "host": self.host, "path": self.path or "/",
+            "tls": "tls" if self.tls else "", "sni": self.sni or self.host,
+        }
+
     def with_score_tag(self) -> str:
         """带评分标签的 URI（用于输出排序后的订阅）。
 
-        关键：只替换 ``#fragment``，URI 主体（含协议参数、凭据、传输层字段）
-        完全保留原始输入 —— 导出的每一行都与通过内核验证的那一行逐字节一致。
+        关键：只重写备注/评分标签，URI 主体（含协议参数、凭据、传输层字段）保持不变 ——
+        除 vmess 外都是替换 ``#fragment``；vmess 是 base64(JSON)，不少客户端（如 v2rayN）
+        不识别 ``vmess://...`` 后面的 ``#fragment``，会把整行当成坏节点丢弃，因此改为只更新
+        JSON 里的 ``ps`` 字段并重新 base64，不再追加 ``#``。
         备注里的旧评分标签会先被清掉，所以重复检测 / 重复导出不会让名字越来越长。
         """
         base = self.to_uri().strip().split("#", 1)[0]
@@ -343,10 +371,16 @@ class NodeSpec:
             bits.append(f"{self.mbps:.1f}M")
         if self.jitter_ms:
             bits.append(f"±{self.jitter_ms:.0f}ms")
-        # fragment 不能含换行 / 控制字符 / 裸 #，统一 percent-encode
+        # 备注名统一清理（去旧评分标签 / 控制字符 / 截断）
         name = display_name(self)
-        frag = re.sub(r"[\r\n\t]+", " ", f"{name} [{' '.join(bits)}]").strip()
-        return f"{base}#{quote(frag, safe='')}"
+        label = re.sub(r"[\r\n\t]+", " ", f"{name} [{' '.join(bits)}]").strip()
+        if self.type == "vmess":
+            data = self._vmess_payload()
+            data["ps"] = label
+            raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            return "vmess://" + base64.b64encode(raw).decode("ascii")
+        # fragment 不能含换行 / 控制字符 / 裸 #，统一 percent-encode
+        return f"{base}#{quote(label, safe='')}"
 
     @property
     def latency(self) -> float:

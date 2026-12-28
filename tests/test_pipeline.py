@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import unittest
 
 from unittest import mock
@@ -208,6 +209,84 @@ class RemarkTagTest(unittest.TestCase):
         frag = _uq(out.split("#", 1)[1])
         self.assertIn("分", frag)
         self.assertLess(len(frag), 120)
+
+
+class VmessExportTest(unittest.TestCase):
+    """vmess 是 base64(JSON)：评分标签必须写进 ps，不能追加 #fragment（v2rayN 会整行解析失败）。"""
+
+    def _vmess_node(self, raw_suffix=""):
+        payload = {
+            "v": "2", "ps": "德国 | DEU 9", "add": "82.153.62.171", "port": 1270,
+            "id": UUID, "aid": 0, "scy": "auto", "net": "tcp", "type": "none",
+            "tls": "tls", "sni": "example.com", "fp": "chrome", "alpn": "h2,http/1.1",
+        }
+        b64 = base64.b64encode(
+            json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        ).decode("ascii")
+        node = parse_uri(f"vmess://{b64}{raw_suffix}")
+        node.kernel_ok = True
+        node.valid = True
+        node.stage = "L4"
+        node.tcp_latency = 123.4
+        node.score = 66.0
+        return node, payload
+
+    def test_score_tag_goes_into_ps_without_fragment(self):
+        node, original = self._vmess_node()
+        out = node.with_score_tag()
+        self.assertTrue(out.startswith("vmess://"))
+        self.assertNotIn("#", out)
+        # 模拟 v2rayN 等客户端：整段 base64 解码（不剥 #）
+        decoded = json.loads(base64.b64decode(out[len("vmess://"):]).decode("utf-8"))
+        self.assertTrue(decoded["ps"].startswith("德国 | DEU 9 ["))
+        self.assertIn("66分", decoded["ps"])
+        self.assertIn("123ms", decoded["ps"])
+        # 其余连接字段与未知字段原样保留
+        for key in ("add", "port", "id", "aid", "scy", "net", "type", "tls", "sni", "fp", "alpn"):
+            self.assertEqual(decoded[key], original[key], key)
+
+    def test_legacy_fragment_input_is_normalized(self):
+        node, _ = self._vmess_node("#旧备注")
+        out = node.with_score_tag()
+        self.assertNotIn("#", out)
+        decoded = json.loads(base64.b64decode(out[len("vmess://"):]).decode("utf-8"))
+        self.assertEqual(decoded["ps"].count("分"), 1)
+        self.assertTrue(decoded["ps"].startswith("德国 | DEU 9 ["))
+
+    def test_reimport_and_reexport_does_not_stack_tags(self):
+        node, _ = self._vmess_node()
+        first = node.with_score_tag()
+        again = parse_uri(first)
+        self.assertEqual(again.label, "德国 | DEU 9")
+        again.kernel_ok = True
+        again.valid = True
+        again.tcp_latency = 130.0
+        again.score = 70.0
+        second = again.with_score_tag()
+        decoded = json.loads(base64.b64decode(second[len("vmess://"):]).decode("utf-8"))
+        self.assertTrue(decoded["ps"].startswith("德国 | DEU 9 ["))
+        self.assertEqual(decoded["ps"].count("分"), 1)
+        self.assertNotIn("66分", decoded["ps"])
+
+    def test_plain_and_sub_are_v2rayn_parseable(self):
+        node, _ = self._vmess_node()
+        plain = to_plain_list([node])
+        self.assertNotIn("#", plain)
+        sub = to_v2rayn_subscription([node])
+        self.assertEqual(base64.b64decode(sub).decode("utf-8"), plain)
+        json.loads(base64.b64decode(plain[len("vmess://"):]).decode("utf-8"))
+
+    def test_rebuilt_vmess_without_raw_also_has_no_fragment(self):
+        n = NodeSpec(
+            type="vmess", address="1.2.3.4", port=443, uuid=UUID, remark="rebuild",
+            network="ws", path="/ws", host="a.com", tls=True, sni="a.com",
+            kernel_ok=True, valid=True, stage="L4", score=50.0,
+        )
+        out = n.with_score_tag()
+        self.assertNotIn("#", out)
+        decoded = json.loads(base64.b64decode(out[len("vmess://"):]).decode("utf-8"))
+        self.assertEqual(decoded["add"], "1.2.3.4")
+        self.assertTrue(decoded["ps"].startswith("rebuild ["))
 
 
 class ScoreTest(unittest.TestCase):
