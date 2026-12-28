@@ -1068,7 +1068,9 @@ def _local_public_ip() -> str:
             f"http://{config.EXIT_IP_HOST}{config.EXIT_IP_PATH}",
             headers={"User-Agent": "node-checker/3.0"},
         )
-        with urllib.request.urlopen(req, timeout=5) as r:
+        # 必须直连：不能受 http_proxy / https_proxy 环境变量影响，否则拿到的可能不是本机出口 IP
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=5) as r:
             body = r.read().decode("utf-8", errors="replace")
         m = re.search(r"^ip=([0-9a-fA-F:.]+)\s*$", body, re.M)
         value = m.group(1) if m else ""

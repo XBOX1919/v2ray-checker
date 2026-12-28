@@ -1,6 +1,6 @@
 [project]
 name = "v2ray-checker"
-version = "3.3.0"
+version = "3.3.1"
 description = "订阅节点真实内核端到端检测工具：五级漏斗 + sing-box / xray 批量验证 + 评分排序（Web UI + CLI）"
 readme = "README.md"
 license = { text = "MIT" }
@@ -15,9 +15,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/taylormao/v2ray-checker"
-Repository = "https://github.com/taylormao/v2ray-checker"
-Issues = "https://github.com/taylormao/v2ray-checker/issues"
+Homepage = "https://github.com/hsghsgsg276/v2ray-checker"
+Repository = "https://github.com/hsghsgsg276/v2ray-checker"
+Issues = "https://github.com/hsghsgsg276/v2ray-checker/issues"
 
 [project.scripts]
 v2ray-checker = "v2ray_checker.cli:main"

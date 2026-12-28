@@ -35,13 +35,6 @@ def _b64_text(raw: str) -> str:
     return base64.b64decode(s).decode("utf-8", errors="ignore")
 
 
-def _b64_bytes(raw: str) -> bytes:
-    s = re.sub(r"\s+", "", raw or "")
-    s += "=" * (-len(s) % 4)
-    s = s.replace("-", "+").replace("_", "/")
-    return base64.b64decode(s)
-
-
 def _qs(query: str) -> Dict[str, str]:
     """query → 单值字典（保留空值，忽略大小写差异由调用方处理）。"""
     out: Dict[str, str] = {}
@@ -85,18 +78,22 @@ def mask_uri(uri: str) -> str:
         return "vmess://***"
     if "://" not in s:
         return (s[:16] + "…") if len(s) > 16 else s
+    scheme = (s.split("://", 1)[0] or "?").lower()
     try:
         u = urlsplit(s)
+        # 旧版 SS（ss://base64(method:password@host:port)）与 SSR（ssr://base64(整份配置)）
+        # 把凭据整体编码在「主机」位置：取 hostname 会把 base64（可解出密码）原样带出来，只能整体打码
+        if scheme in ("ss", "ssr") and "@" not in (u.netloc or ""):
+            return f"{scheme}://***"
         host = u.hostname or "?"
         port = f":{u.port}" if u.port else ""
-        scheme = u.scheme or "?"
         frag = (u.fragment or "").strip()[:28]
         masked = f"{scheme}://***@{host}{port}"
         if frag:
             masked += f"#{frag}"
         return masked
     except Exception:
-        return s.split("://", 1)[0] + "://…"
+        return scheme + "://…"
 
 
 # --------------------------------------------------------------------------
@@ -591,6 +588,8 @@ def parse_uri(uri: str) -> Optional[NodeSpec]:
 def _node_from_v2ray_outbound(it: Dict[str, Any]) -> Optional[NodeSpec]:
     """v2rayN 客户端配置里的 outbound（protocol + settings.vnext/servers + streamSettings）。"""
     proto = str(it.get("protocol") or "").lower()
+    if proto == "shadowsocks":          # v2rayN / Xray 配置里 SS 叫 shadowsocks
+        proto = "ss"
     settings = it.get("settings") or {}
     stream = it.get("streamSettings") or {}
     if proto not in _PARSERS or proto in ("ssr",):
@@ -617,7 +616,7 @@ def _node_from_v2ray_outbound(it: Dict[str, Any]) -> Optional[NodeSpec]:
             password=str(srv.get("password") or ""),
             remark=str(it.get("tag") or ""),
         )
-    elif proto in ("shadowsocks", "ss"):
+    elif proto == "ss":
         srv = (settings.get("servers") or [{}])[0]
         node = NodeSpec(
             type="ss",

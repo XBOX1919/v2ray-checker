@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Iterable, List, Optional
+from typing import Any, Callable, Iterable, Optional
 
 
 def _eventlet_module():
@@ -43,6 +43,9 @@ def parallel_foreach(
     :param on_done: 每个 item 处理结束时调用（无论成功、失败还是被跳过）
     :param on_error: func 抛异常时调用；不传则吞掉异常
     :param should_stop: 返回 True 时跳过尚未开始的 item（仍会调用 on_done）
+
+    实现：固定数量的工作协程 / 工作线程共享一个下标（cursor）自取任务，
+    不为每个 item 预先创建协程或 Future —— 上万个节点时内存与调度开销更小。
     """
     items = list(items)
     if not items:
@@ -69,18 +72,29 @@ def parallel_foreach(
                 except Exception:
                     pass
 
+    total = len(items)
+    n_workers = min(size, total)
+
     ev = _eventlet_module()
     if ev is not None:
-        # 固定数量的工作协程从共享队列取任务（不再为每个 item 各 spawn 一个协程：
-        # 上万个节点时能少建上万个 greenlet，也避免启动瞬间的调度开销）
+        # 固定数量的工作协程从共享下标取任务（不再为每个 item 各 spawn 一个协程）
         from eventlet import Event, Semaphore, spawn
 
-        total = len(items)
         lock = Semaphore(1)
         cursor = [0]
         done = [0]
         all_done = Event()
-        n_workers = min(size, total)
+
+        def finish(item: Any) -> None:
+            if on_done is not None:
+                try:
+                    on_done(item)
+                except Exception:
+                    pass
+            with lock:
+                done[0] += 1
+                if done[0] >= total and not all_done.ready():
+                    all_done.send()
 
         def worker() -> None:
             while True:
@@ -90,16 +104,11 @@ def parallel_foreach(
                         return
                     cursor[0] = i + 1
                 item = items[i]
-                run_one(item)
-                if on_done is not None:
-                    try:
-                        on_done(item)
-                    except Exception:
-                        pass
-                with lock:
-                    done[0] += 1
-                    if done[0] >= total and not all_done.ready():
-                        all_done.send()
+                try:
+                    run_one(item)
+                finally:
+                    # 无论 func 正常返回还是抛出 BaseException，都要计数，否则 all_done 永远等不到
+                    finish(item)
 
         for _ in range(n_workers):
             spawn(worker)
@@ -108,23 +117,26 @@ def parallel_foreach(
 
     # ---- 线程池模式 ----
     lock = threading.Lock()
-    failures: List[BaseException] = []
+    cursor = [0]
 
-    def thread_runner(item: Any) -> None:
-        try:
-            run_one(item)
-        finally:
-            if on_done is not None:
-                try:
-                    on_done(item)
-                except Exception:
-                    pass
-
-    with ThreadPoolExecutor(max_workers=size, thread_name_prefix="worker") as pool:
-        futures = [pool.submit(thread_runner, it) for it in items]
-        for f in futures:
+    def thread_worker() -> None:
+        while True:
+            with lock:
+                i = cursor[0]
+                if i >= total:
+                    return
+                cursor[0] = i + 1
+            item = items[i]
             try:
-                f.result()
-            except BaseException as exc:  # pragma: no cover - 防御
-                with lock:
-                    failures.append(exc)
+                run_one(item)
+            finally:
+                if on_done is not None:
+                    try:
+                        on_done(item)
+                    except Exception:
+                        pass
+
+    # with 退出时会等待所有工作线程结束
+    with ThreadPoolExecutor(max_workers=n_workers, thread_name_prefix="worker") as pool:
+        for _ in range(n_workers):
+            pool.submit(thread_worker)

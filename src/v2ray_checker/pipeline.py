@@ -245,8 +245,8 @@ class NodeSpec:
                 q.append("insecure=1")
             if self.alpn:
                 q.append(f"alpn={quote(self.alpn)}")
-            return (f"hysteria://{self.address}:{self.port}?auth={quote(self.password, safe='')}"
-                    f"&{'&'.join(q)}#{frag}")
+            params = [f"auth={quote(self.password, safe='')}", *q]
+            return f"hysteria://{self.address}:{self.port}?{'&'.join(params)}#{frag}"
 
         if self.type == "tuic":
             q = []
@@ -354,6 +354,16 @@ class NodeSpec:
         if self.kernel_ok and self.tcp_latency:
             return self.tcp_latency
         return self.tls_latency or self.tcp_latency or 0.0
+
+    @property
+    def accepted(self) -> bool:
+        """最终是否判为「可用」。
+
+        - 正常模式：通过真实内核端到端验证（``kernel_ok``）；
+        - 回退模式（未启用 / 未安装内核）：通过 TCP+TLS 初筛（``valid`` 且停在 L3），
+          结果含假阳性，仅供参考。
+        """
+        return bool(self.kernel_ok or (self.valid and self.stage == "L3"))
 
     @property
     def label(self) -> str:
@@ -513,12 +523,12 @@ def probe_tls(node: NodeSpec, timeout: float = 5.0) -> Tuple[bool, float, str]:
 
 
 def score_node(node: NodeSpec) -> Tuple[float, Dict[str, float]]:
-    """给通过内核检测的节点打分，返回 (总分, 分项明细)。
+    """给可用节点打分，返回 (总分, 分项明细)。
 
     权重设计：**稳定性 > 速度 > 延迟**。
     国内实测里，一个 60ms 但 5% 丢包的节点，体感远差于 90ms 但稳定的节点。
     """
-    if not node.kernel_ok:
+    if not node.accepted:
         return 0.0, {}
 
     # ---- 稳定性：延迟 + 抖动的综合表现 ----
@@ -567,9 +577,9 @@ def score_node(node: NodeSpec) -> Tuple[float, Dict[str, float]]:
 
 
 def apply_scores(nodes: List[NodeSpec]) -> List[NodeSpec]:
-    """为所有通过内核检测的节点打分，并按总分降序排列。"""
+    """为所有可用节点打分，并按总分降序排列。"""
     for n in nodes:
-        if n.kernel_ok:
+        if n.accepted:
             n.score, n.score_breakdown = score_node(n)
         else:
             n.score = 0.0
@@ -750,7 +760,7 @@ def dedupe_valid(nodes: List[NodeSpec], *, resolve: bool = True) -> List[NodeSpe
     kept: List[NodeSpec] = []
     seen = set()
     for n in nodes:
-        if not n.kernel_ok:
+        if not n.accepted:
             continue
         key = identity_key(n, resolve=resolve)
         if key in seen:
@@ -773,7 +783,7 @@ def dedupe_valid(nodes: List[NodeSpec], *, resolve: bool = True) -> List[NodeSpe
 
 def to_v2rayn_subscription(nodes: List[NodeSpec], only_working: bool = True) -> str:
     """输出 v2rayN 可直接导入的 base64 订阅。"""
-    pool = [n for n in nodes if n.kernel_ok] if only_working else nodes
+    pool = [n for n in nodes if n.accepted] if only_working else nodes
     lines = [n.with_score_tag() for n in pool]
     body = "\n".join(lines)
     return base64.b64encode(body.encode("utf-8")).decode("ascii")
@@ -781,7 +791,7 @@ def to_v2rayn_subscription(nodes: List[NodeSpec], only_working: bool = True) -> 
 
 def to_plain_list(nodes: List[NodeSpec]) -> str:
     """输出明文 URI 列表（便于查看和粘贴）。"""
-    return "\n".join(n.with_score_tag() for n in nodes if n.kernel_ok)
+    return "\n".join(n.with_score_tag() for n in nodes if n.accepted)
 
 
 def build_report(
@@ -793,7 +803,7 @@ def build_report(
     stages = ["init", "L1", "L2", "L3", "L4", "L5"]
     funnel = {s: sum(1 for n in nodes if n.stage == s) for s in stages}
 
-    working = [n for n in nodes if n.kernel_ok]
+    working = [n for n in nodes if n.accepted]
     measured = [n for n in nodes if n.mbps > 0]
 
     return {
@@ -817,7 +827,7 @@ def build_report(
                 "network": n.network,
                 "tls": n.tls,
                 "stage": n.stage,
-                "valid": n.kernel_ok,
+                "valid": n.accepted,
                 "latency_ms": round(n.latency, 1),
                 "mbps": n.mbps,
                 "jitter_ms": n.jitter_ms,

@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import secrets
 import sys
@@ -293,17 +294,36 @@ def _clamped_int(value: Any, default: int, low: int, high: int) -> int:
         v = int(float(value))
     except (TypeError, ValueError):
         return default
+    if v != v:  # NaN
+        return default
     return max(low, min(high, v))
+
+
+def _to_bool(value: Any, default: bool = False) -> bool:
+    """宽松解析布尔值：兼容 true / false / "false" / 0 / 1 / "on"。"""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    s = str(value).strip().lower()
+    if not s:
+        return default
+    return s not in ("0", "false", "no", "off")
 
 
 def _extract_proxy(data: Dict[str, Any]) -> Optional[str]:
     proxy_raw = str(data.get("proxy") or "").strip()
     if not proxy_raw or proxy_raw.lower() == "none":
         return None
-    p = urlsplit(proxy_raw)
-    if p.scheme not in ("http", "https") or not p.hostname or not p.port:
-        raise ValueError("订阅代理格式应为 http://127.0.0.1:10808，或填 none 表示直连")
-    return f"{p.scheme}://{p.hostname}:{p.port}"
+    try:
+        p = urlsplit(proxy_raw)
+        if p.scheme not in ("http", "https") or not p.hostname or not p.port:
+            raise ValueError
+        return f"{p.scheme}://{p.hostname}:{p.port}"
+    except ValueError:
+        raise ValueError("订阅代理格式应为 http://127.0.0.1:10808，或填 none 表示直连") from None
 
 
 def _extract_opts(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -314,7 +334,7 @@ def _extract_opts(data: Dict[str, Any]) -> Dict[str, Any]:
         "timeout": _clamped_float(data.get("timeout"), 3.0, 1.0, 15.0),
         "workers": _clamped_int(data.get("workers"), 64, 1, 256),
         "kernel_timeout": _clamped_float(data.get("kernel_timeout"), 8.0, 3.0, 30.0),
-        "speed": bool(data.get("speed", False)),
+        "speed": _to_bool(data.get("speed", False)),
         "top": _clamped_int(data.get("top"), 10, 1, 100),
         "speed_seconds": _clamped_float(data.get("speed_seconds"), 6.0, 2.0, 30.0),
         "batch_size": _clamped_int(data.get("batch_size"), 24, 1, 64),
@@ -355,6 +375,82 @@ def _node_text(data: Dict[str, Any]) -> str:
 # --------------------------------------------------------------------------
 # HTTP 路由
 # --------------------------------------------------------------------------
+
+#: 监听这些地址表示用户主动把服务暴露到局域网 / 公网 → 不限定 Host 白名单
+_WILDCARD_HOSTS = ("0.0.0.0", "::")
+
+
+def _allowed_hosts() -> set:
+    """允许访问 /api/* 的 Host 名（防 DNS rebinding）。
+
+    额外域名（例如局域网访问用的机器名 / 内网 IP）可用环境变量
+    ``V2CHECKER_ALLOWED_HOSTS=a.local,192.168.1.20`` 追加。
+    """
+    hosts = {"localhost", "127.0.0.1", "::1"}
+    configured = HOST.strip().lower()
+    if configured and configured not in _WILDCARD_HOSTS:
+        hosts.add(configured)
+    for extra in os.environ.get("V2CHECKER_ALLOWED_HOSTS", "").split(","):
+        extra = extra.strip().lower()
+        if extra:
+            hosts.add(extra)
+    return hosts
+
+
+def _host_only(value: str) -> str:
+    """从 Host 头 / URL netloc 里取出主机名（去掉端口与 IPv6 方括号）。"""
+    h = (value or "").strip().lower()
+    if h.startswith("["):
+        end = h.find("]")
+        return h[1:end] if end > 0 else h
+    if h.count(":") == 1:
+        return h.split(":", 1)[0]
+    return h
+
+
+def _origin_host(origin: str) -> str:
+    try:
+        return _host_only(urlsplit(origin).netloc)
+    except ValueError:
+        return ""
+
+
+def _origin_allowed(origin: str) -> bool:
+    ohost = _origin_host(origin)
+    if not ohost:
+        return False
+    if ohost in _allowed_hosts():
+        return True
+    # 监听 0.0.0.0 / :: 时，允许与当前请求 Host 一致的同源请求（局域网访问）
+    if HOST.lower() in _WILDCARD_HOSTS:
+        return ohost == _host_only(request.headers.get("Host", ""))
+    return False
+
+
+@app.before_request
+def _guard_local_api():
+    """防 CSRF / DNS rebinding：/api/* 只接受本机回环 Host 与同源写请求。
+
+    浏览器允许任何网页向 http://127.0.0.1:5000 发「简单请求」（form / no-cors fetch），
+    若只靠默认同源策略，恶意网页可以悄悄触发 /api/shutdown、/api/clear_results、
+    覆盖订阅收藏等写接口；DNS rebinding 还能读走 /api/subscriptions 里的订阅 token。
+    这里对 /api/* 统一校验：
+    - Host 必须在白名单（localhost / 127.0.0.1 / ::1 / 配置的监听地址 / V2CHECKER_ALLOWED_HOSTS）；
+    - 非只读请求若带 Origin / Sec-Fetch-Site，必须是同源。
+    """
+    if not request.path.startswith("/api/"):
+        return None
+    if HOST.lower() not in _WILDCARD_HOSTS:
+        host = _host_only(request.headers.get("Host", ""))
+        if host and host not in _allowed_hosts():
+            return jsonify({"success": False, "message": "拒绝访问：Host 不在允许列表内"}), 403
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.headers.get("Sec-Fetch-Site", "").strip().lower() == "cross-site":
+            return jsonify({"success": False, "message": "拒绝访问：不接受跨站请求"}), 403
+        origin = request.headers.get("Origin", "").strip()
+        if origin and not _origin_allowed(origin):
+            return jsonify({"success": False, "message": "拒绝访问：不接受跨站来源"}), 403
+    return None
 
 
 @app.after_request
@@ -531,8 +627,13 @@ def _validate_sub_url(u: str) -> str:
     """校验订阅链接；合法返回空串，否则返回错误信息。"""
     if len(u) > MAX_URL_LEN:
         return "订阅链接过长"
-    p = urlsplit(u)
-    if p.scheme not in ("http", "https") or not p.hostname:
+    try:
+        p = urlsplit(u)
+        host = p.hostname
+        _ = p.port             # 端口非法（非数字 / 越界）会在这里抛 ValueError
+    except ValueError:
+        return "订阅链接格式错误"
+    if p.scheme not in ("http", "https") or not host:
         return f"订阅链接格式错误: {u[:60]}"
     return ""
 
@@ -962,7 +1063,10 @@ def _finalize(nodes: List, kernel_info: Dict[str, Any], opts: Dict[str, Any],
 
     # ---- 日志摘要 ----
     add_log("─" * 46, "info")
-    add_log(f"总节点 {len(nodes)}｜★真实可用 {len(working)}", "success")
+    if kernel_info.get("version_str") and kernel_info.get("version_str") != "未启用":
+        add_log(f"总节点 {len(nodes)}｜★真实可用 {len(working)}", "success")
+    else:
+        add_log(f"总节点 {len(nodes)}｜初判可用（仅 TCP+TLS，未验证）{len(working)}", "warning")
     add_log(
         f"TCP 通 {report['summary']['tcp_ok']}｜TLS 通 {report['summary']['tls_ok']}",
         "info",
@@ -995,58 +1099,69 @@ def _finalize(nodes: List, kernel_info: Dict[str, Any], opts: Dict[str, Any],
     socketio.emit("results", last_result)
 
 
+def _fail_job(exc: BaseException) -> None:
+    """任务异常终止：记录日志并把状态恢复为「未运行」，避免按钮卡在检测中。"""
+    add_log(f"❌ 检测异常终止：{type(exc).__name__}: {exc}", "error")
+    push_status(
+        is_running=False,
+        end_time=datetime.now().isoformat(),
+        stage="error",
+        stage_detail=f"检测异常终止：{type(exc).__name__}",
+        last_error=f"{type(exc).__name__}: {exc}",
+        elapsed=_elapsed(),
+    )
+
+
 def _run_by_url(items: List[Dict[str, Any]], opts: Dict[str, Any]) -> None:
-    reset_status()
-    add_log("🚀 开始订阅检测（真实内核验证）", "success")
-    push_status(kernel_selected=opts.get("kernel", "auto"))
+    try:
+        reset_status()
+        add_log("🚀 开始订阅检测（真实内核验证）", "success")
+        push_status(kernel_selected=opts.get("kernel", "auto"))
 
-    nodes = _collect(items, opts)
-    if not nodes:
-        _abort_job("未取到任何节点", detail="未取到任何节点（订阅拉取失败或内容为空）")
-        return
+        nodes = _collect(items, opts)
+        if not nodes:
+            _abort_job("未取到任何节点", detail="未取到任何节点（订阅拉取失败或内容为空）")
+            return
 
-    nodes = dedupe_nodes(nodes)
-    add_log(f"✅ 去重后共 {len(nodes)} 个节点", "success")
-    push_status(total_nodes=len(nodes))
-    _execute(nodes, opts, "url")
+        nodes = dedupe_nodes(nodes)
+        add_log(f"✅ 去重后共 {len(nodes)} 个节点", "success")
+        push_status(total_nodes=len(nodes))
+        _execute(nodes, opts, "url")
+    except Exception as exc:  # 任何环节异常都不能把按钮卡在「检测中」
+        _fail_job(exc)
 
 
 def _run_by_nodes(text: str, opts: Dict[str, Any]) -> None:
-    reset_status()
-    add_log("🚀 开始节点检测（真实内核验证）", "success")
-    push_status(kernel_selected=opts.get("kernel", "auto"))
+    try:
+        reset_status()
+        add_log("🚀 开始节点检测（真实内核验证）", "success")
+        push_status(kernel_selected=opts.get("kernel", "auto"))
 
-    nodes, errors, stats = parse_subscription_checked(text)
-    _record_parse_errors(errors)
-    if errors:
-        add_log(
-            f"⚠️ 有 {stats['failed']} 行不符合 v2ray 链接格式（将跳过；可点「格式检查」查看原因）",
-            "warning",
-        )
-    if not nodes:
-        _abort_job("没有解析到有效节点，请检查格式",
-                   detail="没有解析到有效节点（可点「格式检查」查看原因）")
-        return
+        nodes, errors, stats = parse_subscription_checked(text)
+        _record_parse_errors(errors)
+        if errors:
+            add_log(
+                f"⚠️ 有 {stats['failed']} 行不符合 v2ray 链接格式（将跳过；可点「格式检查」查看原因）",
+                "warning",
+            )
+        if not nodes:
+            _abort_job("没有解析到有效节点，请检查格式",
+                       detail="没有解析到有效节点（可点「格式检查」查看原因）")
+            return
 
-    deduped = dedupe_nodes(nodes)
-    add_log(f"✅ 解析到 {len(nodes)} 个节点，去重后 {len(deduped)} 个", "success")
-    push_status(total_nodes=len(deduped))
-    _execute(deduped, opts, "nodes")
+        deduped = dedupe_nodes(nodes)
+        add_log(f"✅ 解析到 {len(nodes)} 个节点，去重后 {len(deduped)} 个", "success")
+        push_status(total_nodes=len(deduped))
+        _execute(deduped, opts, "nodes")
+    except Exception as exc:
+        _fail_job(exc)
 
 
 def _execute(nodes: List, opts: Dict[str, Any], mode: str) -> None:
     try:
         _execute_inner(nodes, opts, mode)
     except Exception as exc:  # 保证任何异常都不会把按钮卡在「检测中」
-        add_log(f"❌ 检测异常终止：{type(exc).__name__}: {exc}", "error")
-        push_status(
-            is_running=False,
-            end_time=datetime.now().isoformat(),
-            stage="error",
-            stage_detail=f"检测异常终止：{type(exc).__name__}",
-            last_error=f"{type(exc).__name__}: {exc}",
-            elapsed=_elapsed(),
-        )
+        _fail_job(exc)
 
 
 def _execute_inner(nodes: List, opts: Dict[str, Any], mode: str) -> None:
@@ -1133,9 +1248,10 @@ def _execute_inner(nodes: List, opts: Dict[str, Any], mode: str) -> None:
         on_progress=progress_cb,
     )
 
-    # ---- 测速（仅 TOP N）----
+    # ---- 测速（仅 TOP N：按当前评分（延迟/稳定性）排序后取前 N）----
     if opts["speed"] and kernel:
-        pool = [n for n in nodes if n.valid][: opts["top"]]
+        nodes = apply_scores(nodes)
+        pool = [n for n in nodes if n.accepted][: opts["top"]]
         if pool:
             add_log(
                 f"⏱️ 测速 TOP {len(pool)}（每节点 {opts['speed_seconds']:.0f}s）",
@@ -1235,8 +1351,27 @@ def install_exit_handlers() -> None:
         pass
 
 
+def _setup_file_logging() -> None:
+    """把服务端日志写入 logs/server.log（500 错误提示里指向的就是它），滚动保留 3 份。"""
+    try:
+        from logging.handlers import RotatingFileHandler
+
+        config.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(
+            config.LOG_DIR / "server.log", maxBytes=2 * 1024 * 1024, backupCount=2, encoding="utf-8",
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        root = logging.getLogger()
+        root.setLevel(logging.INFO)
+        root.addHandler(handler)
+    except OSError:
+        pass
+
+
 def main() -> int:
     install_exit_handlers()
+    _setup_file_logging()
+    logging.getLogger(__name__).info("v2ray-checker %s 启动：http://%s:%s/", __version__, HOST, PORT)
     # 上次异常退出可能留下含节点凭据的临时配置目录 → 启动时清理
     try:
         cleanup_stale_tmpdirs()

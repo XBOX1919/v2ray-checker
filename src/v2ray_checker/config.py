@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-__version__ = "3.3.0"
+__version__ = "3.3.1"
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -43,7 +43,6 @@ DATA_DIR = _env_path("V2CHECKER_DATA_DIR", PROJECT_ROOT / "data")
 
 # 外部服务地址（仅用于下载内核；可在测试中替换）
 GITHUB_API = os.environ.get("V2CHECKER_GITHUB_API", "https://api.github.com").rstrip("/")
-GITHUB_DOWNLOAD_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 
 # 默认检测目标：能稳定返回 HTTP 204 的站点，用来证明「隧道真的能出网」
 DEFAULT_TARGET_HOST = "www.gstatic.com"

@@ -21,6 +21,12 @@ class _ResumeHandler(http.server.BaseHTTPRequestHandler):
         return
 
     def do_GET(self):                      # noqa: N802
+        if self.path == "/redir":
+            self.send_response(302)
+            self.send_header("Location", "/file")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path == "/empty":
             self.send_response(200)
             self.send_header("Content-Length", "0")
@@ -88,6 +94,23 @@ class DownloadResumeTest(unittest.TestCase):
         with self.assertRaises(FetchError):
             download_to_file(self.server.url("/cut"), dest, proxy="none", timeout=5.0,
                              max_bytes=1000, retries=1)
+
+    def test_redirect_target_is_validated(self):
+        dest = Path(self.tmp.name) / "dl3.bin"
+
+        def reject(url: str) -> None:
+            raise RuntimeError("host not allowed")
+
+        with self.assertRaises(FetchError) as ctx:
+            download_to_file(self.server.url("/redir"), dest, proxy="none", timeout=5.0,
+                             retries=1, url_guard=reject)
+        self.assertIn("host not allowed", str(ctx.exception))
+
+        seen = []
+        size = download_to_file(self.server.url("/redir"), dest, proxy="none", timeout=5.0,
+                                retries=1, url_guard=seen.append)
+        self.assertEqual(size, len(PAYLOAD))
+        self.assertTrue(any(u.endswith("/file") for u in seen))
 
     def test_fetch_bytes_and_empty(self):
         data = fetch_bytes(self.server.url("/file"), proxy="none", timeout=5.0)

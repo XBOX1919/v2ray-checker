@@ -220,6 +220,36 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(mask_uri(vmess_link()).count("***"), 1)
         self.assertEqual(mask_uri("plain text")[:6], "plain ")
 
+    def test_mask_uri_hides_ss_legacy_and_ssr_payload(self):
+        """旧版 SS / SSR 把凭据整体编码在 base64 里，脱敏后不能泄露任何可解码的片段。"""
+        legacy = VALID_URIS["ss_legacy"]
+        masked = mask_uri(legacy)
+        self.assertEqual(masked, "ss://***")
+        self.assertNotIn("password", masked)
+        self.assertNotIn(legacy.split("ss://", 1)[1].split("#", 1)[0][:8], masked)
+
+        masked_ssr = mask_uri(VALID_URIS["ssr"])
+        self.assertEqual(masked_ssr, "ssr://***")
+
+        # SIP002（base64@host:port）仍然只显示主机与端口
+        sip = mask_uri(VALID_URIS["ss_sip002"])
+        self.assertIn("example.com:8388", sip)
+        self.assertNotIn("password", sip)
+
+    def test_json_subscription_shadowsocks_outbound(self):
+        """v2rayN 配置里 SS 的 protocol 是 "shadowsocks"，不能被当成不支持的协议丢掉。"""
+        cfg = {"outbounds": [{
+            "protocol": "shadowsocks", "tag": "ss-json",
+            "settings": {"servers": [{"address": "example.com", "port": 8388,
+                                      "method": "aes-256-gcm", "password": "pw"}]},
+        }]}
+        nodes = parse_subscription(json.dumps(cfg))
+        self.assertEqual(len(nodes), 1)
+        n = nodes[0]
+        self.assertEqual((n.type, n.address, n.port, n.security, n.password),
+                         ("ss", "example.com", 8388, "aes-256-gcm", "pw"))
+        self.assertTrue(validate_spec(n)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

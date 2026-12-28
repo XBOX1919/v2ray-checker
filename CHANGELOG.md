@@ -4,6 +4,42 @@
 
 ---
 
+## [3.3.1] — 2026-12-29
+
+### 安全与隐私
+
+- **修复脱敏泄漏**：`mask_uri` 对旧版 SS（`ss://base64(method:password@host:port)`）与 SSR 会把
+  「主机」位置整段 base64 原样显示出来（可解码出密码 / 服务器），现统一整体打码为 `ss://***` / `ssr://***`。
+- **Web API 防 CSRF / DNS rebinding**：`/api/*` 新增统一守卫 —— Host 只允许回环地址
+  （`localhost` / `127.0.0.1` / `::1` / 配置的监听地址，可用 `V2CHECKER_ALLOWED_HOSTS` 追加）；
+  非只读请求若带跨站 `Origin` 或 `Sec-Fetch-Site: cross-site` 一律 403。
+  此前任意网页都能悄悄 POST `/api/shutdown`、`/api/clear_results` 或覆盖订阅收藏。
+- **内核下载重定向校验**：`download_to_file` 新增 `url_guard`，GitHub Release 302 到 CDN 的每一次跳转
+  都重新校验域名仍属于 GitHub 官方域名；`_verify_url` 对畸形 URL 给出明确错误。
+- 服务端日志写入 `logs/server.log`（滚动保留 3 份），500 提示指向的文件不再是空的。
+
+### 问题修复
+
+- **`--no-kernel` / 无内核回退模式输出为空**：L3 初筛通过的节点虽计入进度，但导出 / 报告 / 排名只认
+  `kernel_ok`，最终可用数为 0、不写任何结果文件。新增 `NodeSpec.accepted`（通过内核验证，或回退模式下 L3 通过），
+  导出、报告、评分、去重、TOP 测速统一按它判断；CLI / Web / 报告文案区分「真实可用」与「初判可用」。
+- **v2rayN JSON 订阅里的 Shadowsocks 出站被丢弃**：`protocol: "shadowsocks"` 不在协议表里被直接跳过，现已归一化。
+- **畸形 URL 触发 500**：`/api/check`、`/api/subscriptions`、`/api/kernels/download`、代理地址、订阅收藏读取
+  遇到 `http://[::1`、非数字端口等会抛 `ValueError`，现在统一按校验失败处理（400 或跳过该条）。
+- **TOP N 测速名不副实**：之前取输入顺序的前 N 个节点测速；现在先按当前评分（延迟 / 稳定性）排序再取前 N。
+- **任务早期异常会让按钮卡在运行中**：`_run_by_url` / `_run_by_nodes` 的异常统一由 `_fail_job` 收尾并恢复状态。
+- **本机出口 IP 检测受环境代理影响**：`_local_public_ip` 改为强制直连（忽略 `http_proxy` / `https_proxy`）。
+- 布尔参数（如 `speed: "false"`）解析更稳健；`hysteria://` 重建 URI 时不再出现多余 `&`。
+
+### 工程
+
+- `concurrency.parallel_foreach` 线程池分支同样改为固定工作线程共享下标取任务（不再为每个节点预提交 Future），
+  eventlet 分支用 `try/finally` 保证 `on_done` 与完成计数一定执行。
+- 新增 `tests/test_version.py` 校验 `config.__version__` 与 `pyproject.toml` / `README.md` / `index.html` / `CHANGELOG.md` 一致。
+- 仓库地址更新为 `github.com/hsghsgsg276/v2ray-checker`。
+
+---
+
 ## [3.3.0] — 2026-12-29
 
 ### 性能（几千个节点的订阅）
@@ -206,11 +242,12 @@
 
 - 引入真实内核端到端验证（sing-box 优先、xray 兜底）与五级漏斗、综合评分排序
 
-[3.3.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.3.0
-[3.2.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.2.0
-[3.1.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.1.0
-[3.0.1]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.0.1
-[3.0.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.0.0
-[2.2.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v2.2.0
-[2.1.1]: https://github.com/taylormao/v2ray-checker/releases/tag/v2.1.1
-[2.0.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v2.0.0
+[3.3.1]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.3.1
+[3.3.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.3.0
+[3.2.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.2.0
+[3.1.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.1.0
+[3.0.1]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.0.1
+[3.0.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.0.0
+[2.2.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v2.2.0
+[2.1.1]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v2.1.1
+[2.0.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v2.0.0

@@ -1,9 +1,9 @@
-# v2ray-checker 3.3.0 — 真实内核验证版节点检测
+# v2ray-checker 3.3.1 — 真实内核验证版节点检测
 
 > 端口能通 ≠ 节点能用。本工具用 **sing-box / xray 真实代理内核**建隧道，拿到目标站的真实响应才算通过。
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-3.3.0-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.3.1-blue.svg)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 订阅节点检测工具：输入订阅链接或节点列表，输出**真正能用**的节点并按综合评分排序。
@@ -248,6 +248,7 @@ v2ray-checker/
 |---|---|---|
 | `V2CHECKER_HOST` | `127.0.0.1` | 监听地址，改为 `0.0.0.0` 会暴露到局域网 |
 | `V2CHECKER_PORT` | `5000` | 监听端口 |
+| `V2CHECKER_ALLOWED_HOSTS` | 空 | 追加允许访问 `/api/*` 的 Host 名（逗号分隔，如内网 IP / 机器名）；默认只允许 `localhost` / `127.0.0.1` / `::1` |
 | `V2CHECKER_SECRET_KEY` | 随机生成 | Flask 会话密钥（本项目不依赖 session） |
 | `V2CHECKER_OPEN_BROWSER` | `auto` | 启动后打开页面：`auto` / `off` / `msedge` / `chrome` / `firefox` / exe 路径 |
 | `V2CHECKER_BIN_DIR` / `RESULT_DIR` / `TEMP_DIR` / `LOG_DIR` / `DATA_DIR` | 项目根下对应目录 | 自定义目录（`DATA_DIR` 存订阅收藏） |
@@ -265,10 +266,15 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 ## 安全与隐私
 
 - 服务默认只监听 `127.0.0.1`，并带 CSP / `X-Content-Type-Options` / `X-Frame-Options` 等响应头；
-- 检测时使用的内核临时配置放在 `temp/`（已 gitignore），日志、结果目录、订阅收藏（`data/`）同样不会进版本库；
+- `/api/*` 带防 CSRF / DNS rebinding 守卫：Host 只允许回环地址（`localhost` / `127.0.0.1` / `::1`，
+  局域网访问用 `V2CHECKER_ALLOWED_HOSTS` 追加），浏览器带跨站 `Origin` 或 `Sec-Fetch-Site: cross-site`
+  的写请求一律 403 —— 其它网页无法偷偷调用本机的 `/api/shutdown`、`/api/clear_results` 等接口；
+- 检测时使用的内核临时配置放在 `temp/`（已 gitignore），日志（`logs/`）、结果目录（`result/`）、订阅收藏（`data/`）同样不会进版本库；
 - 下载内核只允许 GitHub 官方域名（`github.com` / `api.github.com` / `objects.githubusercontent.com` 等），
-  校验 SHA-256（若发布 API 提供 digest），解压时只取白名单文件（防 Zip Slip），安装失败自动回滚；
-- 日志与格式检查结果里的 URI 会脱敏（`vless://***@host:port`），不显示 uuid / 密码 / 订阅 token；
+  且下载过程中的每一次 302 重定向都会重新校验域名；校验 SHA-256（若发布 API 提供 digest），
+  解压时只取白名单文件（防 Zip Slip），安装失败自动回滚；
+- 日志与格式检查结果里的 URI 会脱敏（`vless://***@host:port`），旧版 SS / SSR（凭据整体编码在 base64 里）
+  整体打码为 `ss://***` / `ssr://***`，不显示 uuid / 密码 / 订阅 token；
 - 关闭服务或安装内核时只结束本工具自己登记的进程（PID 级），不会误杀你本机的 v2rayN / Clash。
 
 ## 免责声明

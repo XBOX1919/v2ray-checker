@@ -94,6 +94,36 @@ class FunnelTest(unittest.TestCase):
         self.assertEqual(nodes[0].stage, "L2")
         self.assertIn("TCP不通", nodes[0].reason)
 
+    def test_no_kernel_fallback_results_are_accepted(self):
+        """--no-kernel / 无内核回退：L3 通过的节点必须算作结果，而不是 0 个可用。"""
+        port = self.listener.port
+        node = parse_uri(f"vless://{UUID}@127.0.0.1:{port}?security=none#fallback")
+        run_funnel([node], kernel=None, workers=2, tcp_timeout=1.0)
+        self.assertTrue(node.valid)
+        self.assertTrue(node.accepted)
+        self.assertFalse(node.kernel_ok)
+        from v2ray_checker.pipeline import to_plain_list
+        self.assertIn("127.0.0.1", to_plain_list([node]))
+
+    def test_run_speed_targets_highest_scored_nodes_first(self):
+        """测速名额按当前评分（延迟/稳定性）排序后取前 N，而不是输入顺序的前 N。"""
+        from unittest import mock
+        from v2ray_checker import kernel_probe
+        from v2ray_checker.funnel import run_speed
+
+        fast = NodeSpec(type="vless", kernel_ok=True, valid=True, stage="L4", tcp_latency=50)
+        slow = NodeSpec(type="vless", kernel_ok=True, valid=True, stage="L4", tcp_latency=700)
+        mid = NodeSpec(type="vless", kernel_ok=True, valid=True, stage="L4", tcp_latency=180)
+        tried = []
+
+        def fake_speed(node, kernel, seconds=6.0):
+            tried.append(node)
+            return {"ok": False, "reason": "mock"}
+
+        with mock.patch.object(kernel_probe, "speed_test", fake_speed):
+            run_speed([slow, mid, fast], {"kind": "sing-box"}, top_n=2)
+        self.assertEqual(tried, [fast, mid])
+
 
 class _Stopped:
     def is_set(self) -> bool:

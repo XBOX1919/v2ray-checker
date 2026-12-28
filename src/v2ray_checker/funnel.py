@@ -159,6 +159,7 @@ def run_funnel(
                 advance(f"L4:❌ {n.label} · 用户中止")
     else:
         # 未启用内核：L3 通过者视为「初判可用」，但明确标记未做真实验证
+        # （pipeline.NodeSpec.accepted 会把它们算作可用结果，报告 / 导出里同样带未验证提示）
         for n in l3_ok:
             n.stage, n.valid = "L3", True
             n.reason = "仅 TCP+TLS 通过（未做真实代理验证，可能不可用）"
@@ -168,10 +169,12 @@ def run_funnel(
 
 
 def run_speed(nodes: List[NodeSpec], kernel: dict, top_n: int = 10, seconds: float = 6.0) -> None:
-    """只对前 top_n 名通过内核验证的节点做隧道测速（串行，避免互相抢带宽）。"""
+    """只对当前评分最高的 top_n 个可用节点做隧道测速（串行，避免互相抢带宽）。"""
     from .kernel_probe import speed_test
+    from .pipeline import apply_scores
 
-    pool = [n for n in nodes if n.kernel_ok][:top_n]
+    # 先按现有指标（延迟 / 稳定性）打分排序，再取前 top_n —— 测速名额要留给最优节点
+    pool = apply_scores([n for n in nodes if n.accepted])[:max(0, top_n)]
     for n in pool:
         r = speed_test(n, kernel, seconds=seconds)
         if r.get("ok"):

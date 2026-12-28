@@ -201,7 +201,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"  {s}: {c}")
     print(f"  TCP 通: {sum(1 for n in nodes if n.tcp_ok)}"
           f" | TLS 通: {sum(1 for n in nodes if n.tls_ok)}")
-    print(f"  ★ 真实可用（内核验证通过）: {len(working)}")
+    if kernel:
+        print(f"  ★ 真实可用（内核验证通过）: {len(working)}")
+    else:
+        print(f"  ★ 初判可用（仅 TCP+TLS，未做真实代理验证，含假阳性）: {len(working)}")
 
     if working:
         print("\n" + "=" * 68)
@@ -235,9 +238,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"\n✅ v2rayN 订阅: {sub_file}")
         print(f"✅ 明文列表  : {plain_file}")
     else:
-        print("\n⚠️ 没有通过真实内核验证的节点。")
-        if args.no_kernel:
-            print("   提示：去掉 --no-kernel 可做真实验证。")
+        if kernel:
+            print("\n⚠️ 没有通过真实内核验证的节点。")
+        else:
+            print("\n⚠️ 没有通过 TCP+TLS 初筛的节点。")
+            print("   提示：去掉 --no-kernel 并安装内核后可做真实验证。")
 
     rep = build_report(
         nodes,

@@ -359,8 +359,12 @@ def _pick_asset(assets: List[Dict[str, Any]], suffix: str) -> Optional[Dict[str,
 
 def _verify_url(url: str) -> None:
     from urllib.parse import urlsplit
-    p = urlsplit(url)
-    if p.scheme != "https" or (p.hostname or "").lower() not in _ALLOWED_DOWNLOAD_HOSTS:
+    try:
+        p = urlsplit(url)
+        host = (p.hostname or "").lower()
+    except ValueError as exc:
+        raise KernelDownloadError("内核下载地址格式非法，已拒绝") from exc
+    if p.scheme != "https" or host not in _ALLOWED_DOWNLOAD_HOSTS:
         raise KernelDownloadError("内核下载地址不在受信任的 GitHub 域名内，已拒绝")
 
 
@@ -543,9 +547,10 @@ def download_kernel(
     part = config.TEMP_DIR / f".kernel_dl_{kind}.part"
     try:
         try:
-            # 流式下载到临时文件：断线用 Range 续传（GitHub CDN 偶尔会中途断开）
+            # 流式下载到临时文件：断线用 Range 续传（GitHub CDN 偶尔会中途断开）。
+            # url_guard：GitHub Release 会 302 到 CDN，每一次跳转都必须仍落在官方域名内
             download_to_file(url, part, proxy=proxy, timeout=60.0, progress=on_progress,
-                             max_bytes=300 * 1024 * 1024, retries=3)
+                             max_bytes=300 * 1024 * 1024, retries=3, url_guard=_verify_url)
         except FetchError as exc:
             raise KernelDownloadError(f"下载内核失败：{exc}") from exc
 

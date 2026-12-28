@@ -141,6 +141,31 @@ class SmartDedupeTest(unittest.TestCase):
         self.assertFalse(b.valid)
         self.assertIn("重复节点", b.reason)
 
+    def test_fallback_l3_nodes_count_as_accepted(self):
+        """未启用内核的回退模式：L3 初筛通过的节点要能进导出、报告与排名。"""
+        n = parse_uri("trojan://pw@example.com:443?sni=a.com#fallback")
+        n.stage, n.valid, n.kernel_ok = "L3", True, False
+        n.reason = "仅 TCP+TLS 通过（未做真实代理验证，可能不可用）"
+        dead = parse_uri("trojan://pw@example.com:444?sni=a.com#dead")
+        dead.stage = "L3"
+
+        plain = to_plain_list([n, dead])
+        self.assertIn(":443", plain)
+        self.assertNotIn(":444", plain)
+        sub = to_v2rayn_subscription([n, dead])
+        self.assertEqual(base64.b64decode(sub).decode("utf-8"), plain)
+
+        rep = build_report([n, dead])
+        self.assertEqual(rep["summary"]["kernel_ok"], 1)
+        self.assertTrue(rep["nodes"][0]["valid"])
+        self.assertFalse(rep["nodes"][1]["valid"])
+
+        self.assertEqual(dedupe_valid([n, dead], resolve=False), [n])
+        ordered = apply_scores([dead, n])
+        self.assertIs(ordered[0], n)
+        self.assertGreater(n.score, 0)
+        self.assertEqual(dead.score, 0.0)
+
 
 class RemarkTagTest(unittest.TestCase):
     def test_strip_repeated_score_tags(self):

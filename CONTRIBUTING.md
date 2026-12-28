@@ -5,7 +5,7 @@
 ## 开发环境
 
 ```bash
-git clone https://github.com/taylormao/v2ray-checker.git
+git clone https://github.com/hsghsgsg276/v2ray-checker.git
 cd v2ray-checker
 uv sync                                    # 或 pip install -e .
 PYTHONPATH=src python -m unittest discover -s tests -v

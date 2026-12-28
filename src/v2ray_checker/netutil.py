@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Union
 from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) v2ray-checker/3.0"
 
@@ -127,6 +127,24 @@ def _hint(joined: str, proxy: Optional[str]) -> str:
     return ""
 
 
+def _guarded_redirect_handler(url_guard: Callable[[str], None]) -> HTTPRedirectHandler:
+    """每次 301/302/303/307/308 跳转前都调用 url_guard(新地址) 校验，拒绝跳到未授权域名。"""
+
+    class _GuardedRedirectHandler(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+            # urllib 传入的 newurl 已经过 urljoin 转成绝对地址
+            try:
+                url_guard(newurl)
+            except FetchError:
+                raise
+            except Exception as exc:
+                # 统一转成 FetchError：download_to_file 会立即中止而不是重试
+                raise FetchError(str(exc)) from exc
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    return _GuardedRedirectHandler()
+
+
 def download_to_file(
     url: str,
     dest: Union[str, Path],
@@ -137,11 +155,13 @@ def download_to_file(
     max_bytes: Optional[int] = None,
     retries: int = 3,
     headers: Optional[Dict[str, str]] = None,
+    url_guard: Optional[Callable[[str], None]] = None,
 ) -> int:
     """流式下载到文件，断线时用 Range 续传（最多 retries 次）。
 
     相比一次性读入内存的 :func:`fetch_bytes`，这里适合几十 MB 的安装包：
     不占内存、不完整的响应会被识别并用 ``Range: bytes=已下载-`` 接着下。
+    ``url_guard`` 若提供，则每一次重定向的目标地址都会先交给它校验（不通过抛异常即中止）。
     返回最终文件字节数。
     """
     dest = Path(dest)
@@ -173,7 +193,10 @@ def download_to_file(
                 req_headers["Range"] = f"bytes={have}-"
             try:
                 req = Request(url, headers=req_headers)
-                opener = build_opener(ProxyHandler(pmap))
+                handlers = [ProxyHandler(pmap)]
+                if url_guard is not None:
+                    handlers.append(_guarded_redirect_handler(url_guard))
+                opener = build_opener(*handlers)
                 with opener.open(req, timeout=timeout) as resp:
                     status = int(getattr(resp, "status", 200) or 200)
                     if have > 0 and status != 206:

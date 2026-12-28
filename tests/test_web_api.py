@@ -57,6 +57,45 @@ class WebApiTest(unittest.TestCase):
         self.assertIn("default-src 'self'", r.headers.get("Content-Security-Policy", ""))
         self.assertEqual(r.headers.get("Cache-Control"), "no-store")
 
+    def test_api_host_and_origin_guard(self):
+        """防 DNS rebinding / CSRF：非回环 Host、跨站 Origin 与 Sec-Fetch-Site 一律 403。"""
+        r = self.client.get("/api/health", headers={"Host": "evil.example"})
+        self.assertEqual(r.status_code, 403)
+        r = self.client.post("/api/clear_logs", headers={"Host": "evil.example"})
+        self.assertEqual(r.status_code, 403)
+        r = self.client.post("/api/clear_logs", headers={"Origin": "https://evil.example"})
+        self.assertEqual(r.status_code, 403)
+        r = self.client.post("/api/clear_logs", headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(r.status_code, 403)
+        r = self.client.post("/api/clear_logs", headers={"Origin": "null"})
+        self.assertEqual(r.status_code, 403)
+
+        # 同源（带 Origin）与无 Origin（curl / 测试客户端）正常放行
+        r = self.client.post("/api/clear_logs", headers={"Origin": "http://localhost"})
+        self.assertEqual(r.status_code, 200)
+        r = self.client.post("/api/clear_logs", headers={"Origin": "http://localhost:5000"})
+        self.assertEqual(r.status_code, 200)
+        r = self.client.post("/api/clear_logs")
+        self.assertEqual(r.status_code, 200)
+        r = self.client.post("/api/clear_logs", headers={"Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(r.status_code, 200)
+
+        # 页面本身不受 API 守卫影响
+        self.assertEqual(self.client.get("/", headers={"Host": "evil.example"}).status_code, 200)
+
+    def test_malformed_urls_return_400_not_500(self):
+        bad_urls = ["http://[::1", "http://host:notaport/", "https://[bad/x"]
+        for u in bad_urls:
+            with self.subTest(url=u):
+                r = self.client.post("/api/check", json={"urls": [u]})
+                self.assertEqual(r.status_code, 400, u)
+                r = self.client.post("/api/subscriptions", json={"items": [{"url": u}]})
+                self.assertEqual(r.status_code, 400, u)
+        r = self.client.post("/api/check_nodes", json={"nodes": "foo", "proxy": "http://[::1"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/kernels/download", json={"kind": "xray", "proxy": "http://host:bad"})
+        self.assertEqual(r.status_code, 400)
+
     def test_validate_endpoint(self):
         r = self.client.post("/api/validate", json={"nodes": "vless://bad@1.2.3.4:443#x\nfoo://bar"})
         self.assertEqual(r.status_code, 200)

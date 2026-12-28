@@ -135,6 +135,7 @@
 2. 按平台 / 架构匹配资产文件名后缀（见 `_ASSET_SUFFIX`），只接受 GitHub 域名下的 https 地址；
 3. 流式下载到 `temp/.kernel_dl_<kind>.part`（进度回调 → Web `socketio.emit("kernel_download")`），
    中途断开用 `Range: bytes=已下载-` 续传（`netutil.download_to_file`，最多 3 次）；
+   传入 `url_guard=_verify_url`：Release 302 到 CDN 的每一次重定向都重新校验域名仍在官方白名单内；
 4. 若 API 提供了 `digest: sha256:...`，校验安装包字节；
 5. 白名单解压（只取 exe / dll / LICENSE），拒绝任何路径（防 Zip Slip）与超大文件；
 6. 安装前 `kernel_probe.stop_all_kernels()`（只结束本工具登记的内核），旧文件备份为 `.old`，
@@ -193,6 +194,23 @@
 前端状态机：`state.running` 由每 1.5s 的 `/api/status` 轮询与 Socket `status` 共同驱动；
 按钮可用性统一在 `updateButtons()` 里根据 `running / starting / shutdown / kernelDl.running` 计算。
 
+### 9.1 `/api/*` 访问守卫（防 CSRF / DNS rebinding）
+
+`web._guard_local_api`（`@app.before_request`）对所有 `/api/*` 请求统一检查，不通过返回 403 JSON：
+
+- **Host 白名单**：`localhost` / `127.0.0.1` / `::1` / `V2CHECKER_HOST`（非通配时）/ `V2CHECKER_ALLOWED_HOSTS`
+  （逗号分隔）。`V2CHECKER_HOST=0.0.0.0` 或 `::` 表示用户主动暴露到局域网 → 跳过 Host 白名单；
+- **跨站写请求**：非 GET/HEAD/OPTIONS 且 `Sec-Fetch-Site: cross-site`，或 `Origin` 主机不在白名单内
+  （含 `Origin: null`）→ 403。同源 `Origin` 与无 `Origin`（curl / CLI）正常放行；
+- 页面 `/` 与 Socket.IO 不受此守卫影响（Socket.IO 自身仅同源）。
+
+### 9.2 可用性判据 `NodeSpec.accepted`
+
+- 正常模式：`kernel_ok == True`（真实内核端到端验证通过）；
+- 回退模式（`--no-kernel` / 没有安装内核）：`valid == True` 且 `stage == "L3"`（仅 TCP+TLS 初筛，含假阳性）；
+- 导出（`to_plain_list` / `to_v2rayn_subscription`）、报告 `summary.kernel_ok` 与节点 `valid`、评分（`score_node`）、
+  `dedupe_valid`、TOP N 测速都按 `accepted` 判断；结果文案在回退模式下改为「初判可用」。
+
 ## 10. 测试
 
 ```bash
@@ -201,15 +219,16 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 
 | 文件 | 覆盖 |
 |---|---|
-| `test_parsing.py` | 全部协议解析 / 校验失败分支 / base64 / JSON 订阅 / 格式检查 / 脱敏 |
-| `test_pipeline.py` | 评分、排序、去重、导出 URI 主体一致性、订阅与明文一致 |
+| `test_parsing.py` | 全部协议解析 / 校验失败分支 / base64 / JSON 订阅（含 shadowsocks 出站）/ 格式检查 / 脱敏（含旧版 SS / SSR） |
+| `test_pipeline.py` | 评分、排序、去重、导出 URI 主体一致性、订阅与明文一致、回退模式 L3 节点计入结果 |
 | `test_kernel_configs.py` | 用真实 sing-box / xray 对单节点与批量配置做 `check`（无二进制自动跳过） |
 | `test_kernels.py` | 能力矩阵、资产匹配、URL 校验、白名单解压、安装失败回滚 |
-| `test_funnel.py` | 进度计数、停止信号、WireGuard 跳过 TCP、L2 失败归因 |
-| `test_web_api.py` | 全部 HTTP 接口、安全响应头、目录穿越拦截、清空 |
-| `test_netutil.py` | 本地 HTTP 服务模拟 CDN 断线：Range 断点续传、max_bytes、空响应 |
+| `test_funnel.py` | 进度计数、停止信号、WireGuard 跳过 TCP、L2 失败归因、无内核回退、TOP N 测速顺序 |
+| `test_web_api.py` | 全部 HTTP 接口、安全响应头、Host/Origin 守卫、畸形 URL 400、目录穿越拦截、清空 |
+| `test_netutil.py` | 本地 HTTP 服务模拟 CDN 断线：Range 断点续传、max_bytes、空响应、重定向域名校验 |
 | `test_subscriptions.py` | 订阅收藏校验/存取、通道节点候选、通道拉取回退 |
 | `test_launcher.py` | netstat 解析、端口探测、默认浏览器探测、Chrome++ 便携版跳过、V2CHECKER_OPEN_BROWSER |
+| `test_version.py` | `config.__version__` 与 pyproject / README / index.html / CHANGELOG 一致 |
 
 > 注意：`test_web_api.py` 导入 `web` 时会执行 `eventlet.monkey_patch()`。因此测试里不要用
 > `os.fdopen`（Windows 下 eventlet 的 green fdopen 不可用），临时文件用 `open()` 读写。

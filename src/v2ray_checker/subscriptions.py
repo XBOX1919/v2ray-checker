@@ -53,10 +53,13 @@ def normalize_proxy(raw: Any) -> Optional[str]:
     s = str(raw or "").strip()
     if not s or s.lower() == "none":
         return None
-    p = urlsplit(s)
-    if p.scheme not in ("http", "https") or not p.hostname or not p.port:
+    try:
+        p = urlsplit(s)
+        if p.scheme not in ("http", "https") or not p.hostname or not p.port:
+            return None
+        return f"{p.scheme}://{p.hostname}:{p.port}"
+    except ValueError:
         return None
-    return f"{p.scheme}://{p.hostname}:{p.port}"
 
 
 def _clean_item(raw: Dict[str, Any], used_ids: set) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -65,7 +68,11 @@ def _clean_item(raw: Dict[str, Any], used_ids: set) -> Tuple[Optional[Dict[str, 
         return None, "订阅链接不能为空"
     if len(url) > MAX_URL_LEN:
         return None, "订阅链接过长"
-    p = urlsplit(url)
+    try:
+        p = urlsplit(url)
+        _ = p.port
+    except ValueError:
+        return None, "订阅链接格式错误"
     if p.scheme not in ("http", "https") or not p.hostname:
         return None, f"订阅链接格式错误：{url[:60]}"
 
