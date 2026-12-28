@@ -4,6 +4,44 @@
 
 ---
 
+## [3.3.0] — 2026-12-29
+
+### 性能（几千个节点的订阅）
+
+- **L2/L3 默认并发 30 → 64、默认连接超时 4s → 3s**（`web._extract_opts` / `funnel` / `cli` 同步；
+  界面设置里如果存的还是旧默认值 30 / 4 会自动升级一次；并发上限 128 → 256）。
+  实测 200 个不可达地址：30/4s ≈ 7.1 节点/秒 → 64/3s ≈ 16.6 节点/秒 → 128/3s ≈ 33 节点/秒
+  （4824 个节点从约 11 分钟降到约 5 分钟）。
+- **协程工作池**：`concurrency.parallel_foreach` 的 eventlet 分支改为固定数量工作协程从共享队列取任务，
+  不再为每个节点各 spawn 一个 greenlet（上万节点时少建上万个协程）。
+- **去重 DNS 不再阻塞**：`_norm_addr` 只用 `_prefetch_hosts` 预取到的结果，没解析出来的域名按原域名比较；
+  预取超时 8s → 5s。之前预取超时后会在去重循环里逐条阻塞解析，几千个域名能卡几分钟。
+- 解析本身很快（5000 行 URI 约 0.1s），未改动。
+
+### 订阅拉取：统一为「自动」链路
+
+- 每条订阅不再需要选「拉取方式 / 代理地址」。统一按顺序尝试：
+  **① 直连 → ② 订阅代理（设置里填了才试）→ ③ 已验证节点（通道节点 / 最近检测到的可用节点）**；
+  某一步拉不到内容、或拉到但解析不出节点，都自动走下一步；三级都失败则该订阅不可用，日志给出每一步原因。
+- `netutil.fetch_bytes / fetch_subscription` 新增 `strict` 参数：只用指定的那一种方式，不回退到环境代理 / 直连。
+- `subscriptions` 数据只保留 `{id, name, url, enabled}`（旧的 `mode` / `proxy` 字段自动丢弃）；
+  `save_store()` 覆盖前把上一版留成 `subscriptions.json.bak`；`POST /api/subscriptions` 会在日志里记一行。
+- `/api/check` 的 `subscriptions` 只需 `{url}`（旧的 mode/proxy 字段忽略）；`GET /api/subscriptions` 不再返回 `modes`。
+
+### 兼容性修复（订阅里大量节点被误杀）
+
+- **`type=raw` / `type=none`**：xray v25+ 把 `tcp` 传输改名为 `raw`，旧校验当成「未知传输方式」直接判死
+  （用户 4824 个节点里 280 个因此被丢弃）→ `parsing.norm_network()` 统一规范成 `tcp`（vless/vmess/trojan/ss/JSON 订阅）。
+- **TLS 节点没写 SNI**：按 v2rayN 规则用节点地址当 SNI（`validate_spec` 里补默认值），不再判「未提供 SNI/Host」。
+
+### 界面
+
+- 添加订阅表单精简为一行：`备注`（96px）+ `订阅链接`（占满剩余）+ `＋ 添加订阅`；下面一行说明自动链路。
+- 订阅卡片只保留：勾选框 + 备注名/域名 + 完整链接 + 删除；不再有拉取方式下拉框和代理地址输入框。
+- 「检测设置」里「全局订阅代理」改名「订阅代理（自动拉取第 ② 步，可留空）」。
+
+---
+
 ## [3.2.0] — 2026-12-29
 
 ### 修复
@@ -168,6 +206,7 @@
 
 - 引入真实内核端到端验证（sing-box 优先、xray 兜底）与五级漏斗、综合评分排序
 
+[3.3.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.3.0
 [3.2.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.2.0
 [3.1.0]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.1.0
 [3.0.1]: https://github.com/taylormao/v2ray-checker/releases/tag/v3.0.1

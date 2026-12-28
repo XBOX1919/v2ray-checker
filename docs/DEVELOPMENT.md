@@ -96,17 +96,30 @@
     所以返回 `portable-crash` 并跳过 `os.startfile`，避免弹错误框；
   - `V2CHECKER_OPEN_BROWSER=auto|off|msedge|chrome|firefox|<exe 路径>` 可覆盖。
 
-## 5.1 订阅收藏与拉取通道（`subscriptions.py`）
+## 5.1 订阅收藏与「自动」拉取链路（`subscriptions.py` + `web._fetch_auto`）
 
 - 存储：`<项目根>/data/subscriptions.json`（`config.DATA_DIR`，已 gitignore）——
-  `{items: [{id, name, url, mode, proxy, enabled}], channel_node}`，原子写（tmp + `os.replace`）。
-- `mode`：`direct`（直连）/ `proxy`（走该条自己的 `proxy`，留空用全局 `opts.proxy`）/
-  `node`（走已验证节点）。
+  `{items: [{id, name, url, enabled}], channel_node}`，原子写（tmp + `os.replace`），
+  覆盖前把上一版留成 `subscriptions.json.bak`。旧数据里的 `mode` / `proxy` 会被忽略并丢弃。
+- **自动链路**（`web._fetch_auto(url, proxy, store, kernel)`）：每步都要求「拿到内容 + 解析出 ≥1 个节点」才算成功：
+  1. 直连：`fetch_subscription(url, proxy=None, strict=True)`
+  2. 订阅代理：`fetch_subscription(url, proxy=opts["proxy"], strict=True)`（没配代理就跳过）
+  3. 已验证节点：`subs_store.fetch_with_channel(url, store, RESULT_DIR, kernel=...)`
+  三级都失败 → 抛 `FetchError`，消息里带每一步的原因（日志 `❌ 订阅不可用：三种方式都失败 → 直连: …；代理: …；已验证节点: …`）。
+- `netutil.fetch_bytes / fetch_subscription` 的 `strict=True`：只用显式指定的那一种方式，不回退到环境代理 / 直连。
 - `fetch_via_node(url, node_uri, kernel)`：起一个临时内核（sing-box：`mixed` 入站；xray：`http` 入站）
-  把节点当本地 HTTP 代理，用 `netutil.fetch_subscription(url, proxy=http://127.0.0.1:<port>)` 拉订阅。
+  把节点当本地 HTTP 代理，用 `fetch_subscription(url, proxy=http://127.0.0.1:<port>, strict=True)` 拉订阅。
 - `channel_candidates(store, result_dir)`：手动 `channel_node` 优先，其次最近一次 `valid_*.txt` 里的 TOP 节点（最多 4 个）。
-- `fetch_with_channel()` 依次尝试候选，全部失败抛出带原因的 `FetchError`。
-- 旧的 `/api/check {urls: [...]}` 仍然兼容（等价于全部 `direct`，若带全局 `proxy` 则等价于 `proxy`）。
+- `/api/check` 的 `subscriptions` 只需 `{url}`；旧格式 `{urls: [...]}` 仍然兼容（同样走自动链路）。
+
+### 性能相关（v3.3）
+
+- L2/L3 默认 `workers=64`、`timeout=3.0`（`web._extract_opts` 上限 256；`funnel.run_funnel` / `cli --workers/--timeout` 同）。
+  实测 200 个不可达地址：30/4s ≈ 7.1 节点/秒、64/3s ≈ 16.6、128/3s ≈ 33。
+- `concurrency.parallel_foreach` 的 eventlet 分支：固定数量工作协程 + 共享游标（不再每个 item 一个 greenlet）。
+- 去重：`_prefetch_hosts` 并发预取（≤5s），`_norm_addr` **只用** `_DNS_CACHE`，未解析的域名按原样比较（不阻塞）。
+- `parsing.norm_network()`：`raw` / `none` → `tcp`（xray v25+ 把 tcp 传输改名为 raw）。
+- `validate_spec`：TLS 节点缺 `sni`/`host` 时用 `node.address` 补上（v2rayN 规则），不再判死。
 
 前端保存语义（`templates/index.html`）：
 

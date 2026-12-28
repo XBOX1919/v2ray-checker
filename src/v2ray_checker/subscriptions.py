@@ -1,11 +1,12 @@
 """订阅收藏：保存订阅链接与各自的拉取方式，并提供「用已验证节点拉取订阅」的通道。
 
-三条拉取通道
-------------
-- ``direct``  直连（不走任何代理）
-- ``proxy``   走代理：每个订阅可以有自己的代理地址，留空则用全局「订阅拉取代理」
-- ``node``    走已验证节点：用本工具自己启动的内核 + 一个已验证可用的节点做本地
-  HTTP 代理来拉取订阅 —— **不需要本机再开 v2rayN / Clash 之类的客户端**。
+拉取策略（v3.3 起统一为「自动」，逐级回退）
+--------------------------------------------
+1. **直连**：不走任何代理；
+2. 直连失败或没解析到节点 → **订阅代理**（设置里的「订阅代理」，留空则跳过）；
+3. 代理失败 / 未填写 → **已验证节点**：用本工具自己启动的内核 + 一个已验证可用的节点做本地
+   HTTP 代理来拉取订阅 —— **不需要本机再开 v2rayN / Clash 之类的客户端**；
+4. 三级都失败 → 该订阅判定为不可用（日志里给出每一步的原因）。
 
 通道节点来源（按优先级）
 ------------------------
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -27,8 +29,6 @@ from urllib.parse import urlsplit
 from . import config
 from .netutil import FetchError, fetch_subscription
 
-MODES = ("direct", "proxy", "node")
-MODE_LABELS = {"direct": "直连", "proxy": "走代理", "node": "走已验证节点"}
 MAX_ITEMS = 300
 MAX_NAME_LEN = 60
 MAX_URL_LEN = 4096
@@ -69,18 +69,8 @@ def _clean_item(raw: Dict[str, Any], used_ids: set) -> Tuple[Optional[Dict[str, 
     if p.scheme not in ("http", "https") or not p.hostname:
         return None, f"订阅链接格式错误：{url[:60]}"
 
-    mode = str(raw.get("mode") or "direct").strip().lower()
-    if mode not in MODES:
-        return None, "拉取方式只能是 direct / proxy / node"
-
-    proxy_raw = str(raw.get("proxy") or "").strip()
-    if proxy_raw and proxy_raw.lower() != "none":
-        proxy = normalize_proxy(proxy_raw)
-        if proxy is None:
-            return None, "代理地址格式应为 http://127.0.0.1:10808（或留空使用全局代理）"
-    else:
-        proxy = ""
-
+    # v3.3 起订阅统一走「自动」拉取链路（直连 → 订阅代理 → 已验证节点），
+    # 每条订阅不再单独存 mode / proxy（旧数据里的这两个字段会被忽略并丢弃）。
     name = str(raw.get("name") or "").strip()[:MAX_NAME_LEN] or (p.hostname or "订阅")
     item_id = str(raw.get("id") or "").strip()
     if not item_id or item_id in used_ids or len(item_id) > 40:
@@ -91,8 +81,6 @@ def _clean_item(raw: Dict[str, Any], used_ids: set) -> Tuple[Optional[Dict[str, 
         "id": item_id,
         "name": name,
         "url": url,
-        "mode": mode,
-        "proxy": proxy,
         "enabled": bool(raw.get("enabled", True)),
     }, ""
 
@@ -121,9 +109,17 @@ def load_store() -> Dict[str, Any]:
 
 
 def save_store(store: Dict[str, Any]) -> None:
-    """原子写入收藏文件（先写临时文件再 replace，避免写一半损坏）。"""
+    """原子写入收藏文件（先写临时文件再 replace，避免写一半损坏）。
+
+    覆盖前把上一版另存为 ``subscriptions.json.bak``：万一被误覆盖，还能从备份找回。
+    """
     path = store_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            shutil.copy2(path, path.with_suffix(".json.bak"))
+        except OSError:
+            pass
     tmp = path.with_suffix(".json.tmp")
     payload = {
         "version": 1,
@@ -243,7 +239,8 @@ def fetch_via_node(url: str, node_uri: str, kernel: Optional[Dict[str, Any]] = N
     try:
         with _kernel_session_cfg(kind, kernel["path"], cfg, [port],
                                  startup_timeout=8.0, log_prefix="fetchcfg_"):
-            return fetch_subscription(url, proxy=f"http://127.0.0.1:{port}", timeout=timeout)
+            return fetch_subscription(url, proxy=f"http://127.0.0.1:{port}", timeout=timeout,
+                                      strict=True)
     except FetchError:
         raise
     except Exception as exc:

@@ -83,7 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--speed", action="store_true", help="对 TOP N 做隧道测速")
     ap.add_argument("--top", type=int, default=10, help="测速节点数（默认 10）")
     ap.add_argument("--speed-seconds", type=float, default=6.0)
-    ap.add_argument("--workers", type=int, default=30, help="L2/L3 并发数")
+    ap.add_argument("--workers", type=int, default=64, help="L2/L3 并发数（默认 64）")
+    ap.add_argument("--timeout", type=float, default=3.0, help="TCP/TLS 连接超时秒数（默认 3）")
     ap.add_argument("--kernel-timeout", type=float, default=8.0)
     ap.add_argument("--batch-size", type=int, default=24,
                     help="每个内核实例同时验证的节点数（批量验证提效）")
@@ -171,6 +172,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         nodes,
         kernel=None if args.no_kernel else kernel,
         workers=args.workers,
+        tcp_timeout=args.timeout,
+        tls_timeout=max(2.0, args.timeout + 1.0),
         kernel_timeout=args.kernel_timeout,
         batch_size=args.batch_size,
         on_progress=progress,

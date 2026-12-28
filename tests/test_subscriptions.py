@@ -37,25 +37,35 @@ class SubscriptionsTest(unittest.TestCase):
     def test_normalize_store_ok(self):
         store, err = subs.normalize_store({
             "items": [
-                {"name": " 我的订阅 ", "url": "https://a.example/sub?token=x", "mode": "direct"},
-                {"url": "https://b.example/sub", "mode": "proxy", "proxy": "http://127.0.0.1:10808"},
-                {"url": "https://c.example/sub", "mode": "node", "enabled": False},
+                {"name": " 我的订阅 ", "url": "https://a.example/sub?token=x"},
+                {"url": "https://b.example/sub"},
+                {"url": "https://c.example/sub", "enabled": False},
             ],
             "channel_node": NODE_A,
         })
         self.assertEqual(err, "")
         self.assertEqual(len(store["items"]), 3)
         self.assertEqual(store["items"][0]["name"], "我的订阅")
-        self.assertEqual(store["items"][1]["proxy"], "http://127.0.0.1:10808")
         self.assertFalse(store["items"][2]["enabled"])
         self.assertTrue(store["items"][0]["id"])
         self.assertEqual(store["channel_node"], NODE_A)
+        # v3.3 起不再保存逐条的拉取方式 / 代理（统一走自动链路）
+        for it in store["items"]:
+            self.assertEqual(set(it.keys()), {"id", "name", "url", "enabled"})
+
+    def test_legacy_mode_proxy_fields_are_dropped(self):
+        """旧数据里带 mode / proxy 的条目仍能读进来，只是这两个字段被丢弃。"""
+        store, err = subs.normalize_store({
+            "items": [{"url": "https://a.example/x", "mode": "node", "proxy": "http://127.0.0.1:10808"}],
+        })
+        self.assertEqual(err, "")
+        self.assertNotIn("mode", store["items"][0])
+        self.assertNotIn("proxy", store["items"][0])
 
     def test_normalize_store_errors(self):
         self.assertIsNone(subs.normalize_store({"items": "x"})[0])
         self.assertIsNone(subs.normalize_store({"items": [{"url": "ftp://a"}]})[0])
-        self.assertIsNone(subs.normalize_store({"items": [{"url": "https://a", "mode": "x"}]})[0])
-        self.assertIsNone(subs.normalize_store({"items": [{"url": "https://a", "mode": "proxy", "proxy": "bad"}]})[0])
+        self.assertIsNone(subs.normalize_store({"items": [{"url": ""}]})[0])
         self.assertIsNone(subs.normalize_store({"items": [], "channel_node": "not a uri"})[0])
         # 空名字回退为域名
         store, _ = subs.normalize_store({"items": [{"url": "https://a.example/sub"}]})
@@ -65,14 +75,24 @@ class SubscriptionsTest(unittest.TestCase):
 
     def test_save_load_roundtrip(self):
         store, _ = subs.normalize_store({
-            "items": [{"url": "https://a.example/x", "mode": "node"}],
+            "items": [{"url": "https://a.example/x"}],
             "channel_node": NODE_B,
         })
         subs.save_store(store)
         loaded = subs.load_store()
         self.assertEqual(loaded["items"][0]["url"], "https://a.example/x")
-        self.assertEqual(loaded["items"][0]["mode"], "node")
         self.assertEqual(loaded["channel_node"], NODE_B)
+
+    def test_save_keeps_previous_backup(self):
+        """覆盖保存前会把上一版留成 .bak，误覆盖时能找回。"""
+        s1, _ = subs.normalize_store({"items": [{"url": "https://a.example/1"}]})
+        subs.save_store(s1)
+        s2, _ = subs.normalize_store({"items": [{"url": "https://b.example/2"}]})
+        subs.save_store(s2)
+        bak = subs.store_path().with_suffix(".json.bak")
+        self.assertTrue(bak.exists())
+        self.assertIn("a.example/1", bak.read_text(encoding="utf-8"))
+        self.assertIn("b.example/2", subs.store_path().read_text(encoding="utf-8"))
 
     def test_load_broken_file_returns_empty(self):
         subs.store_path().parent.mkdir(parents=True, exist_ok=True)

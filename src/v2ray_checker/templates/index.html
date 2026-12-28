@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>节点检测器 v3.2.0 · 真实内核验证</title>
+<title>节点检测器 v3.3.0 · 真实内核验证</title>
 <script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
 <style>
   :root {
@@ -296,11 +296,12 @@
     padding: 12px; display: flex; flex-direction: column; gap: 9px; margin-bottom: 14px;
   }
   .sub-add-title { font-size: 12px; font-weight: 700; color: #475569; }
+  .sub-auto-hint { font-size: 11px; color: var(--muted); line-height: 1.55; margin: 0; }
+  .sub-auto-hint b { color: #475569; }
   .sub-add-row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
   .sub-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); min-width: 0; }
   .sub-field > span { padding-left: 2px; }
   .sub-field.name { flex: 0 0 96px; }
-  .sub-field.mode { flex: 0 0 132px; }
   .sub-field.grow { flex: 1 1 200px; }
   .sub-input, .sub-select {
     padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 8px;
@@ -310,7 +311,7 @@
   .sub-select { cursor: pointer; }
   .sub-add-btn { flex: 0 0 auto; padding: 7px 14px; }
   @media (max-width: 520px) {
-    .sub-field.name, .sub-field.mode, .sub-field.grow { flex: 1 1 100%; }
+    .sub-field.name, .sub-field.grow { flex: 1 1 100%; }
     .sub-add-btn { width: 100%; }
   }
   .sub-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
@@ -391,7 +392,7 @@
     <div class="brand">
       <div class="logo">V</div>
       <div>
-        <h1>节点检测器 <span class="ver">v3.2.0</span></h1>
+        <h1>节点检测器 <span class="ver">v3.3.0</span></h1>
         <p>真实内核端到端验证 · 只导出真正可用的节点</p>
       </div>
     </div>
@@ -435,20 +436,9 @@
               <label class="sub-field grow"><span>订阅链接</span>
                 <input id="subUrl" class="sub-input" placeholder="https://..." spellcheck="false">
               </label>
-            </div>
-            <div class="sub-add-row">
-              <label class="sub-field mode"><span>拉取方式</span>
-                <select id="subMode" class="sub-select">
-                  <option value="direct">直连</option>
-                  <option value="proxy">走代理</option>
-                  <option value="node">走已验证节点</option>
-                </select>
-              </label>
-              <label class="sub-field grow"><span>代理地址（仅「走代理」需要，留空用全局）</span>
-                <input id="subProxy" class="sub-input" placeholder="http://127.0.0.1:10808" spellcheck="false">
-              </label>
               <button class="btn primary sub-add-btn" id="btnAddSub">＋ 添加订阅</button>
             </div>
+            <p class="sub-auto-hint">拉取方式：<b>自动</b> —— ① 直连 → ② 订阅代理（设置里填了才试）→ ③ 已验证节点（通道节点 / 最近检测到的可用节点）。三步都失败才算这个订阅不可用。</p>
           </div>
 
           <div class="sub-list-head">
@@ -463,7 +453,7 @@
           <div class="sub-list" id="subList"></div>
 
           <details class="sub-channel">
-            <summary>通道节点（「走已验证节点」时使用）</summary>
+            <summary>通道节点（自动拉取的第 ③ 步：已验证节点）</summary>
             <p class="sub-channel-hint">留空 = 自动用最近一次检测结果里评分最高的可用节点；也可手动填一个节点 URI。用它拉取订阅时由本工具自己起内核，不需要本机再开 v2rayN / Clash。</p>
             <input id="optChannelNode" class="sub-input" placeholder="vless://... / vmess://...（留空自动）" spellcheck="false">
           </details>
@@ -477,9 +467,9 @@
         <details class="settings">
           <summary>检测设置 <span class="summary-hint">修改后自动保存</span></summary>
           <div class="grid-2">
-            <label class="field"><span>全局订阅代理（「走代理」未填地址时用）</span><input id="optProxy" type="text" value="http://127.0.0.1:10808" placeholder="none 表示直连"></label>
-            <label class="field"><span>连接超时（秒）</span><input id="optTimeout" type="number" min="1" max="15" step="1" value="4"></label>
-            <label class="field"><span>并发数（L2/L3）</span><input id="optWorkers" type="number" min="1" max="128" step="1" value="30"></label>
+            <label class="field"><span>订阅代理（自动拉取第 ② 步，可留空）</span><input id="optProxy" type="text" value="http://127.0.0.1:10808" placeholder="留空 / none = 跳过代理"></label>
+            <label class="field"><span>连接超时（秒）</span><input id="optTimeout" type="number" min="1" max="15" step="1" value="3"></label>
+            <label class="field"><span>并发数（L2/L3，越大越快）</span><input id="optWorkers" type="number" min="1" max="256" step="1" value="64"></label>
             <label class="field"><span>内核超时（秒）</span><input id="optKernelTimeout" type="number" min="3" max="30" step="1" value="8"></label>
             <label class="field"><span>批量验证（每内核节点数）</span><input id="optBatchSize" type="number" min="1" max="64" step="1" value="24"></label>
           </div>
@@ -601,7 +591,7 @@
     </div>
   </section>
 
-  <footer class="foot">v2ray-checker v3.2.0 · 本地运行 · 默认仅监听 127.0.0.1 · 仅用于自查自用的节点可用性验证</footer>
+  <footer class="foot">v2ray-checker v3.3.0 · 本地运行 · 默认仅监听 127.0.0.1 · 仅用于自查自用的节点可用性验证</footer>
 </div>
 
 <div class="overlay hidden" id="shutdownOverlay">
@@ -667,9 +657,18 @@
   }
 
   // ---------------- settings ----------------
+  const SETTINGS_VERSION = 2;
+
   function loadSettings() {
     try {
       const saved = JSON.parse(localStorage.getItem('v2checker.settings') || '{}');
+      // v3.3：默认并发 30→64、默认超时 4→3。老用户如果存的还是旧默认值，自动升级一次
+      const ver = Number(localStorage.getItem('v2checker.settingsVersion') || 1);
+      if (ver < SETTINGS_VERSION) {
+        if (String(saved.optWorkers) === '30') saved.optWorkers = '64';
+        if (String(saved.optTimeout) === '4') saved.optTimeout = '3';
+        localStorage.setItem('v2checker.settingsVersion', String(SETTINGS_VERSION));
+      }
       SETTING_IDS.forEach((id) => {
         const el = $(id);
         if (!el || saved[id] === undefined) return;
@@ -693,8 +692,8 @@
 
   function readOpts() {
     return {
-      timeout: Number($('optTimeout').value) || 4,
-      workers: Number($('optWorkers').value) || 30,
+      timeout: Number($('optTimeout').value) || 3,
+      workers: Number($('optWorkers').value) || 64,
       kernel_timeout: Number($('optKernelTimeout').value) || 8,
       speed: $('optSpeed').checked,
       top: Number($('optTop').value) || 10,
@@ -1061,39 +1060,6 @@
       top.appendChild(del);
       item.appendChild(top);
 
-      // ---- 第二行：拉取方式 + 代理地址（仅「走代理」时显示） ----
-      const opts = el('div', 'sub-item-opts');
-      const sel = document.createElement('select');
-      sel.className = 'sub-select';
-      sel.title = '拉取方式';
-      [['direct', '直连'], ['proxy', '走代理'], ['node', '走已验证节点']].forEach(function (o) {
-        const opt = document.createElement('option');
-        opt.value = o[0];
-        opt.textContent = o[1];
-        sel.appendChild(opt);
-      });
-      sel.value = s.mode || 'direct';
-      opts.appendChild(sel);
-
-      const proxy = document.createElement('input');
-      proxy.className = 'sub-input';
-      proxy.placeholder = '代理地址（留空用全局代理）';
-      proxy.spellcheck = false;
-      proxy.value = s.proxy || '';
-      function syncProxy() {
-        proxy.classList.toggle('hidden', (s.mode || 'direct') !== 'proxy');
-      }
-      sel.addEventListener('change', function () {
-        s.mode = sel.value;
-        syncProxy();
-        scheduleSaveSubs(true);
-      });
-      proxy.addEventListener('input', function () { s.proxy = proxy.value.trim(); scheduleSaveSubs(false); });
-      proxy.addEventListener('change', function () { s.proxy = proxy.value.trim(); scheduleSaveSubs(true); });
-      syncProxy();
-      opts.appendChild(proxy);
-      item.appendChild(opts);
-
       box.appendChild(item);
     });
     updateCounts();
@@ -1115,23 +1081,14 @@
     if (!url) { toast('请填写订阅链接', 'warn'); $('subUrl').focus(); return; }
     if (!/^https?:\/\//i.test(url)) { toast('订阅链接应以 http:// 或 https:// 开头', 'warn'); return; }
     if (state.subs.some(function (s) { return s.url === url; })) { toast('这个订阅已经在列表里了', 'warn'); return; }
-    const mode = $('subMode').value || 'direct';
-    const proxy = ($('subProxy').value || '').trim();
-    if (mode === 'proxy' && proxy && !/^https?:\/\/[^/]+:\d+/.test(proxy)) {
-      toast('代理地址格式应为 http://127.0.0.1:10808', 'warn');
-      return;
-    }
     state.subs.push({
       id: '',
       name: ($('subName').value || '').trim(),
       url: url,
-      mode: mode,
-      proxy: mode === 'proxy' ? proxy : '',
       enabled: true,
     });
     $('subUrl').value = '';
     $('subName').value = '';
-    $('subProxy').value = '';
     renderSubs();
     saveSubs(false);
   }
@@ -1568,9 +1525,7 @@
       if (!subs.length) { toast('请先添加并勾选至少一个订阅链接', 'warn'); return; }
       endpoint = '/api/check';
       payload = Object.assign({
-        subscriptions: subs.map(function (s) {
-          return { url: s.url, mode: s.mode || 'direct', proxy: s.proxy || '' };
-        }),
+        subscriptions: subs.map(function (s) { return { url: s.url }; }),
       }, opts);
     }
 

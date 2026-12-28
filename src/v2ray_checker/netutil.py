@@ -36,11 +36,21 @@ def mask_url(url: str) -> str:
         return "***"
 
 
-def _attempts(proxy: Optional[str]) -> List[tuple]:
+def _attempts(proxy: Optional[str], strict: bool = False) -> List[tuple]:
+    """返回要尝试的 (标签, ProxyHandler 映射) 列表。
+
+    ``strict=True`` 时**只**用显式指定的那一种方式（显式代理，或没给代理就是直连），
+    不再回退到环境变量代理 / 直连 —— 订阅自动拉取链路需要明确区分每一步的结果。
+    """
     out: List[tuple] = []
     proxy = (proxy or "").strip()
-    if proxy and proxy.lower() != "none":
+    has_proxy = bool(proxy) and proxy.lower() != "none"
+    if has_proxy:
         out.append(("显式代理", {"http": proxy, "https": proxy}))
+    if strict:
+        if not has_proxy:
+            out.append(("直连", {}))
+        return out
     env_proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY")
     if env_proxy and env_proxy != proxy:
         out.append(("环境代理", {"http": env_proxy, "https": env_proxy}))
@@ -56,6 +66,7 @@ def fetch_bytes(
     headers: Optional[Dict[str, str]] = None,
     progress: Optional[Callable[[int, int], None]] = None,
     max_bytes: Optional[int] = None,
+    strict: bool = False,
 ) -> bytes:
     """拉取 URL 内容，返回字节。
 
@@ -67,7 +78,7 @@ def fetch_bytes(
         hdrs.update(headers)
 
     errors: List[str] = []
-    for label, pmap in _attempts(proxy):
+    for label, pmap in _attempts(proxy, strict=strict):
         try:
             req = Request(url, headers=hdrs)
             opener = build_opener(ProxyHandler(pmap))
@@ -200,10 +211,12 @@ def download_to_file(
     raise FetchError(f"下载失败：{joined}{_hint(joined, proxy)}")
 
 
-def fetch_subscription(url: str, *, timeout: float = 25.0, proxy: Optional[str] = None) -> str:
-    """拉取订阅内容并解码为文本。"""
+def fetch_subscription(url: str, *, timeout: float = 25.0, proxy: Optional[str] = None,
+                       strict: bool = False) -> str:
+    """拉取订阅内容并解码为文本。``strict=True`` 时只用指定的那一种方式（不回退）。"""
     try:
-        raw = fetch_bytes(url, proxy=proxy, timeout=timeout, max_bytes=32 * 1024 * 1024)
+        raw = fetch_bytes(url, proxy=proxy, timeout=timeout, max_bytes=32 * 1024 * 1024,
+                          strict=strict)
     except FetchError as exc:
         raise FetchError(f"订阅{exc}\n   url={mask_url(url)}") from exc
     return raw.decode("utf-8", errors="ignore")

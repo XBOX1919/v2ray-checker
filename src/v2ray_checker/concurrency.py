@@ -71,46 +71,39 @@ def parallel_foreach(
 
     ev = _eventlet_module()
     if ev is not None:
-        # 必须在 monkey_patch 之后从 eventlet 顶层导入
+        # 固定数量的工作协程从共享队列取任务（不再为每个 item 各 spawn 一个协程：
+        # 上万个节点时能少建上万个 greenlet，也避免启动瞬间的调度开销）
         from eventlet import Event, Semaphore, spawn
 
-        sem = Semaphore(size)
-        gate = Semaphore(1)
-        all_done = Event()
-        counter = [0]
         total = len(items)
+        lock = Semaphore(1)
+        cursor = [0]
+        done = [0]
+        all_done = Event()
+        n_workers = min(size, total)
 
-        def green_runner(item: Any) -> None:
-            acquired = False
-            try:
-                sem.acquire()
-                acquired = True
+        def worker() -> None:
+            while True:
+                with lock:
+                    i = cursor[0]
+                    if i >= total:
+                        return
+                    cursor[0] = i + 1
+                item = items[i]
                 run_one(item)
-            except Exception:
-                pass
-            finally:
-                if acquired:
-                    try:
-                        sem.release()
-                    except Exception:
-                        pass
                 if on_done is not None:
                     try:
                         on_done(item)
                     except Exception:
                         pass
-                with gate:
-                    counter[0] += 1
-                    if counter[0] >= total:
+                with lock:
+                    done[0] += 1
+                    if done[0] >= total and not all_done.ready():
                         all_done.send()
 
-        threads = [spawn(green_runner, it) for it in items]
+        for _ in range(n_workers):
+            spawn(worker)
         all_done.wait()
-        for t in threads:
-            try:
-                t.wait()
-            except Exception:
-                pass
         return
 
     # ---- 线程池模式 ----

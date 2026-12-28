@@ -113,7 +113,6 @@ class ParseTest(unittest.TestCase):
             "ss://" + b64url("rc4-md5:pw") + "@1.2.3.4:8388#x": "SS 加密方式不受支持",
             "trojan://@1.2.3.4:443?sni=a.com#x": "Trojan 缺少密码",
             "socks5://1.2.3.4#x": "端口非法",
-            "vless://" + UUID + "@1.2.3.4:443?security=tls#x": "未提供 SNI",
         }
         for uri, keyword in cases.items():
             with self.subTest(uri=uri[:50]):
@@ -122,6 +121,29 @@ class ParseTest(unittest.TestCase):
                 ok, why = validate_spec(node)
                 self.assertFalse(ok, uri)
                 self.assertIn(keyword, why)
+
+    def test_tls_without_sni_defaults_to_address(self):
+        """v2rayN 规则：TLS 节点没写 sni 时用地址当 SNI（不再判死）。"""
+        node, _ = parse_uri_checked("vless://" + UUID + "@1.2.3.4:443?security=tls#x")
+        ok, why = validate_spec(node)
+        self.assertTrue(ok, why)
+        self.assertEqual(node.sni, "1.2.3.4")
+        node2, _ = parse_uri_checked("vless://" + UUID + "@example.com:443?security=tls#x")
+        ok, why = validate_spec(node2)
+        self.assertTrue(ok, why)
+        self.assertEqual(node2.sni, "example.com")
+
+    def test_type_raw_is_tcp(self):
+        """xray v25+ 的 type=raw 就是 tcp，不能判成未知传输方式。"""
+        for uri in (
+            "vless://" + UUID + "@1.2.3.4:443?security=reality&sni=a.com&pbk=" + "A" * 43 + "&sid=ab&type=raw&flow=xtls-rprx-vision#raw",
+            "trojan://pw@1.2.3.4:443?security=tls&sni=a.com&type=none#none",
+        ):
+            node, _ = parse_uri_checked(uri)
+            self.assertIsNotNone(node)
+            self.assertEqual(node.network, "tcp", uri)
+            ok, why = validate_spec(node)
+            self.assertTrue(ok, why)
 
     def test_bad_lines_are_reported_or_ignored(self):
         node, err = parse_uri_checked("foo://bar")

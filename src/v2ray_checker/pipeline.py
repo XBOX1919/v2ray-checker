@@ -460,13 +460,14 @@ def validate_spec(node: NodeSpec) -> Tuple[bool, str]:
         if not node.wg_address:
             node.wg_address = "172.16.0.2/32"
 
-    # TLS 节点（除 reality 已单独要求外）需要 SNI 或 Host，否则内核握手会失败
+    # TLS 节点没写 SNI / Host：v2rayN 的做法是用节点地址当 SNI（内核配置里同样会回退到 address），
+    # 所以这里补默认值而不是判死 —— 公共订阅里这种写法很常见。
     needs_sni = node.tls or node.reality
     if needs_sni and node.type in ("vless", "vmess", "trojan", "anytls", "shadowtls"):
         if not (node.sni or node.host):
-            return False, "启用 TLS 但未提供 SNI/Host"
+            node.sni = node.address
     if node.type == "shadowtls" and not (node.sni or node.host):
-        return False, "ShadowTLS 缺少 sni"
+        node.sni = node.address
 
     return True, "ok"
 
@@ -638,7 +639,7 @@ def _resolve_host(host: str) -> str:
     return ip
 
 
-def _prefetch_hosts(hosts: List[str], timeout: float = 8.0) -> None:
+def _prefetch_hosts(hosts: List[str], timeout: float = 5.0) -> None:
     """并发预取 DNS，避免大量域名逐条串行解析拖慢去重。"""
     todo = [h for h in set(hosts) if h and not _is_ip(h) and h not in _DNS_CACHE]
     if not todo:
@@ -660,7 +661,9 @@ def _norm_addr(address: str, resolve: bool) -> str:
     addr = (address or "").strip().lower()
     if not resolve or not addr or _is_ip(addr):
         return addr
-    return _resolve_host(addr) or addr
+    # 只用 _prefetch_hosts 预取好的结果：没解析出来的域名按原样比较，
+    # 绝不在去重循环里逐条阻塞做 DNS（几千个域名时那会是几分钟的停顿）
+    return _DNS_CACHE.get(addr) or addr
 
 
 def _norm_header(value: str) -> str:

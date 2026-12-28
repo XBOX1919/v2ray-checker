@@ -50,6 +50,18 @@ def _qs(query: str) -> Dict[str, str]:
     return out
 
 
+def norm_network(value: Any) -> str:
+    """规范化传输方式名。
+
+    xray v25+ 把 ``tcp`` 传输改名为 ``raw``（旧名 ``tcp`` 仍兼容）；
+    v2rayN 里 ``type=none`` 也表示纯 TCP。这里统一成 ``tcp``，避免误判成「未知传输方式」。
+    """
+    n = str(value or "").strip().lower()
+    if n in ("", "raw", "none", "tcp"):
+        return "tcp"
+    return n
+
+
 def _truthy(value: Any, default: bool = True) -> bool:
     """解析 allowInsecure / insecure 这类布尔参数。"""
     if value is None or value == "":
@@ -106,7 +118,7 @@ def parse_vless(uri: str) -> Optional[NodeSpec]:
             address=u.hostname or "",
             port=u.port or 0,
             uuid=unquote(u.username or ""),
-            network=(_first(q, "type") or "tcp").lower(),
+            network=norm_network(_first(q, "type")),
             path=unquote(_first(q, "path") or "/") or "/",
             host=_first(q, "host"),
             sni=_first(q, "sni", "peer"),
@@ -174,7 +186,7 @@ def parse_vmess(uri: str) -> Optional[NodeSpec]:
             uuid=str(data.get("id", "") or ""),
             aid=aid,
             security=security,
-            network=net,
+            network=norm_network(net),
             path=str(data.get("path", "/") or "/"),
             host=str(data.get("host", "") or ""),
             sni=str(data.get("sni", "") or ""),
@@ -202,7 +214,7 @@ def parse_trojan(uri: str) -> Optional[NodeSpec]:
             address=u.hostname or "",
             port=u.port or 0,
             password=unquote(u.username or ""),
-            network=(_first(q, "type") or "tcp").lower(),
+            network=norm_network(_first(q, "type")),
             path=unquote(_first(q, "path") or "/") or "/",
             host=_first(q, "host"),
             sni=_first(q, "sni", "peer"),
@@ -251,7 +263,7 @@ def _parse_ss_parts(uri: str) -> Optional[NodeSpec]:
         port=u.port or 0,
         password=pw,
         security=method.strip().lower(),
-        network=(_first(q, "type") or "tcp").lower(),
+        network=norm_network(_first(q, "type")),
         path=unquote(_first(q, "path") or "/") or "/",
         host=_first(q, "host"),
         sni=_first(q, "sni"),
@@ -633,7 +645,7 @@ def _node_from_v2ray_outbound(it: Dict[str, Any]) -> Optional[NodeSpec]:
     if not node.address or not node.port:
         return None
 
-    node.network = str(stream.get("network") or "tcp").lower()
+    node.network = norm_network(stream.get("network"))
     node.tls = str(stream.get("security") or "none").lower() == "tls" or str(stream.get("security") or "").lower() == "reality"
     node.reality = str(stream.get("security") or "").lower() == "reality"
     tls_settings = stream.get("tlsSettings") or {}
@@ -725,7 +737,7 @@ def _node_from_singbox_outbound(it: Dict[str, Any]) -> Optional[NodeSpec]:
     transport = it.get("transport") or {}
     if isinstance(transport, dict) and transport.get("type"):
         ttype = str(transport.get("type")).lower()
-        node.network = "http" if ttype == "http" else ttype
+        node.network = "http" if ttype == "http" else norm_network(ttype)
         node.path = str(transport.get("path") or "/")
         node.host = str(transport.get("host") or "")
         node.mode = str(transport.get("mode") or "")

@@ -111,11 +111,20 @@ class SmartDedupeTest(unittest.TestCase):
         self.assertEqual(len(dedupe_nodes([a, b, c], resolve=False)), 3)
 
     def test_domain_and_ip_resolving_to_same_ip_is_duplicate(self):
-        with mock.patch.object(pipeline, "_resolve_host", side_effect=lambda h: "1.2.3.4" if h == "node.example.com" else ""):
-            a = self._reality(address="1.2.3.4", remark="by-ip")
-            b = self._reality(address="node.example.com", remark="by-domain")
+        """域名解析到同一 IP → 视为同一节点（DNS 结果来自预取缓存，不在去重循环里阻塞解析）。"""
+        a = self._reality(address="1.2.3.4", remark="by-ip")
+        b = self._reality(address="node.example.com", remark="by-domain")
+        with mock.patch.object(pipeline, "_prefetch_hosts",
+                               lambda hosts, timeout=5.0: pipeline._DNS_CACHE.update({"node.example.com": "1.2.3.4"})):
             self.assertEqual(len(dedupe_nodes([a, b], resolve=True)), 1)
-            self.assertEqual(len(dedupe_nodes([a, b], resolve=False)), 2)   # 不解析时看起来不同
+        self.assertEqual(len(dedupe_nodes([a, b], resolve=False)), 2)   # 不解析时看起来不同
+
+    def test_unresolved_domain_does_not_block(self):
+        """没预取到结果的域名按原域名比较，绝不在循环里阻塞 DNS。"""
+        b = self._reality(address="never-resolved.example.com", remark="x")
+        with mock.patch.object(pipeline, "_prefetch_hosts", lambda hosts, timeout=5.0: None),                 mock.patch.object(pipeline, "_resolve_host", side_effect=AssertionError("不应在去重循环里调 DNS")):
+            pipeline._DNS_CACHE.pop("never-resolved.example.com", None)
+            self.assertEqual(len(dedupe_nodes([b], resolve=True)), 1)
 
     def test_dedupe_valid_marks_merged_node(self):
         a = self._reality(remark="best")

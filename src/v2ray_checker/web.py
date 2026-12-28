@@ -12,7 +12,7 @@
 GET  /                           Web UI
 GET  /api/health                 服务存活 / 版本 / 已启动内核 PID
 GET  /api/status                 检测状态 + 日志（前端轮询，增量补齐日志）
-POST /api/check                  按订阅检测   {urls: [...]} 或 {subscriptions: [{url, mode, proxy}]}
+POST /api/check                  按订阅检测   {urls: [...]} 或 {subscriptions: [{url}]}（自动拉取）
 POST /api/check_nodes            按节点 URI 检测  {nodes: [...] | "多行文本", ...opts}
 POST /api/stop                   停止当前任务
 GET  /api/results                最近一次结构化结果（未检测时 has_result=false）
@@ -311,8 +311,8 @@ def _extract_opts(data: Dict[str, Any]) -> Dict[str, Any]:
     if kernel not in ("auto", "sing-box", "xray"):
         raise ValueError("kernel 只能是 auto / sing-box / xray")
     return {
-        "timeout": _clamped_float(data.get("timeout"), 4.0, 1.0, 15.0),
-        "workers": _clamped_int(data.get("workers"), 30, 1, 128),
+        "timeout": _clamped_float(data.get("timeout"), 3.0, 1.0, 15.0),
+        "workers": _clamped_int(data.get("workers"), 64, 1, 256),
         "kernel_timeout": _clamped_float(data.get("kernel_timeout"), 8.0, 3.0, 30.0),
         "speed": bool(data.get("speed", False)),
         "top": _clamped_int(data.get("top"), 10, 1, 100),
@@ -473,11 +473,14 @@ def validate_input():
 
 @app.route("/api/check", methods=["POST"])
 def start_check():
-    """按订阅检测。两种请求体都支持：
+    """按订阅检测。
 
-    - ``{"urls": ["https://..."], "proxy": "http://127.0.0.1:10808"}``（旧格式：全部用同一个代理）
-    - ``{"subscriptions": [{"url": "...", "mode": "direct|proxy|node", "proxy": "..."}]}``
-      每条订阅用各自的拉取方式（直连 / 走代理 / 走已验证节点）。
+    请求体（两种都支持，v3.3 起订阅统一走「自动」拉取链路，不再需要 mode / proxy）：
+
+    - ``{"subscriptions": [{"url": "https://..."}]}``
+    - ``{"urls": ["https://..."]}``（旧格式）
+
+    自动链路：直连 → 订阅代理（设置里的 proxy，可留空）→ 已验证节点（通道节点 / 最近可用节点）。
     """
     data = request.get_json(silent=True) or {}
 
@@ -491,18 +494,7 @@ def start_check():
             err = _validate_sub_url(url)
             if err:
                 return jsonify({"success": False, "message": f"第 {i} 条订阅：{err}"}), 400
-            mode = str(sub.get("mode") or "direct").strip().lower()
-            if mode not in subs_store.MODES:
-                return jsonify({"success": False, "message": f"第 {i} 条订阅拉取方式无效"}), 400
-            proxy = ""
-            if mode == "proxy":
-                raw_proxy = str(sub.get("proxy") or "").strip()
-                if raw_proxy and raw_proxy.lower() != "none":
-                    proxy = subs_store.normalize_proxy(raw_proxy)
-                    if not proxy:
-                        return jsonify({"success": False,
-                                        "message": f"第 {i} 条订阅代理地址格式错误"}), 400
-            items.append({"url": url, "mode": mode, "proxy": proxy})
+            items.append({"url": url})
     else:
         raw_urls = data.get("urls", [])
         if isinstance(raw_urls, str):
@@ -516,7 +508,7 @@ def start_check():
             err = _validate_sub_url(u)
             if err:
                 return jsonify({"success": False, "message": err}), 400
-            items.append({"url": u, "mode": "direct", "proxy": ""})
+            items.append({"url": u})
 
     if not items:
         return jsonify({"success": False, "message": "请至少填写一个订阅链接"}), 400
@@ -527,11 +519,6 @@ def start_check():
         opts = _extract_opts(data)
     except ValueError as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
-
-    # 旧格式（urls + 全局 proxy）：有代理就走代理，没代理直连
-    for it in items:
-        if it["mode"] == "direct" and not it.get("proxy") and opts.get("proxy") and not raw_subs:
-            it["mode"], it["proxy"] = "proxy", opts["proxy"]
 
     if not _try_begin_job():
         return jsonify({"success": False, "message": "已有检测任务在运行"}), 409
@@ -636,7 +623,6 @@ def api_subscriptions_get():
         "success": True,
         "items": store["items"],
         "channel_node": store["channel_node"],
-        "modes": [{"value": m, "label": subs_store.MODE_LABELS[m]} for m in subs_store.MODES],
     })
 
 
@@ -651,6 +637,7 @@ def api_subscriptions_save():
         subs_store.save_store(store)
     except OSError as exc:
         return jsonify({"success": False, "message": f"保存失败：{exc}"}), 500
+    add_log(f"💾 订阅收藏已保存：{len(store['items'])} 条订阅", "info")
     return jsonify({
         "success": True,
         "items": store["items"],
@@ -783,46 +770,79 @@ def _channel_kernel(opts: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _fetch_one(item: Dict[str, Any], opts: Dict[str, Any],
-               store: Dict[str, Any], kernel: Optional[Dict[str, Any]]) -> str:
-    """按订阅自己的拉取方式取回订阅内容。"""
-    url = item["url"]
-    mode = item.get("mode") or "direct"
-    if mode == "node":
+def _short_err(exc: BaseException) -> str:
+    """把异常压成一行短说明（日志里用）。"""
+    text = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+    return f"{type(exc).__name__}: {text[:120]}" if text else type(exc).__name__
+
+
+def _fetch_auto(url: str, proxy: Optional[str], store: Dict[str, Any],
+                kernel: Optional[Dict[str, Any]]):
+    """订阅「自动」拉取链路：直连 → 订阅代理 → 已验证节点。
+
+    每一步都要求「拿到内容 + 解析出至少 1 个节点」才算成功；否则自动尝试下一步。
+    返回 ``(nodes, parse_errors, stats, via)``；三级都失败抛 :class:`FetchError`（带每一步的原因）。
+    """
+    reasons: List[str] = []
+
+    # ① 直连
+    try:
+        content = fetch_subscription(url, proxy=None, timeout=25.0, strict=True)
+        got, errors, stats = parse_subscription_checked(content)
+        if got:
+            return got, errors, stats, "直连"
+        reasons.append("直连: 内容里没有可解析的节点")
+    except Exception as exc:
+        reasons.append(f"直连: {_short_err(exc)}")
+
+    # ② 订阅代理（设置里填了才试）
+    if proxy:
+        try:
+            content = fetch_subscription(url, proxy=proxy, timeout=25.0, strict=True)
+            got, errors, stats = parse_subscription_checked(content)
+            if got:
+                return got, errors, stats, f"订阅代理 {proxy}"
+            reasons.append("代理: 内容里没有可解析的节点")
+        except Exception as exc:
+            reasons.append(f"代理: {_short_err(exc)}")
+    else:
+        reasons.append("代理: 未填写，跳过")
+
+    # ③ 已验证节点（手动通道节点 或 最近一次检测结果里的可用节点）
+    try:
         content, used = subs_store.fetch_with_channel(
             url, store, RESULT_DIR, kernel=kernel, timeout=25.0)
-        add_log(f"   ↳ 已通过验证节点拉取（{used}）", "info")
-        return content
-    proxy = None
-    if mode == "proxy":
-        proxy = item.get("proxy") or opts.get("proxy")
-    return fetch_subscription(url, proxy=proxy)
+        got, errors, stats = parse_subscription_checked(content)
+        if got:
+            return got, errors, stats, f"已验证节点（{used}）"
+        reasons.append("已验证节点: 内容里没有可解析的节点")
+    except Exception as exc:
+        reasons.append(f"已验证节点: {_short_err(exc)}")
+
+    raise FetchError("三种方式都失败 → " + "；".join(reasons))
 
 
 def _collect(items: List[Dict[str, Any]], opts: Dict[str, Any]) -> List:
-    """逐条拉取订阅并解析节点。每条订阅按自己的「直连 / 走代理 / 走已验证节点」拉取。"""
+    """逐条拉取订阅并解析节点（统一走「直连 → 订阅代理 → 已验证节点」自动链路）。"""
     nodes = []
-    need_channel = any((it.get("mode") or "direct") == "node" for it in items)
-    store = subs_store.load_store() if need_channel else {"items": [], "channel_node": ""}
-    kernel = _channel_kernel(opts) if need_channel else None
+    proxy = opts.get("proxy")
+    store = subs_store.load_store()
+    kernel = _channel_kernel(opts)
     for it in items:
         if _stop_flag.ready():
             break
         url = it["url"]
-        mode = it.get("mode") or "direct"
-        label = subs_store.MODE_LABELS.get(mode, mode)
-        add_log(f"📥 拉取订阅 {mask_url(url)}（{label}）", "info")
+        add_log(f"📥 拉取订阅 {mask_url(url)}（自动：直连 → 代理 → 已验证节点）", "info")
         try:
-            content = _fetch_one(it, opts, store, kernel)
-            got, errors, _stats = parse_subscription_checked(content)
+            got, errors, _stats, via = _fetch_auto(url, proxy, store, kernel)
             _record_parse_errors(errors)
-            msg = f"✅ 解析 {len(got)} 个节点"
+            msg = f"✅ 通过「{via}」拉取成功，解析 {len(got)} 个节点"
             if errors:
                 msg += f"（{len(errors)} 行无法解析）"
             add_log(msg, "success")
             nodes.extend(got)
         except FetchError as exc:
-            add_log(f"❌ 订阅失败：{str(exc)[:240]}", "error")
+            add_log(f"❌ 订阅不可用：{str(exc)[:300]}", "error")
         except Exception as exc:
             add_log(f"❌ 订阅失败：{type(exc).__name__}: {str(exc)[:200]}", "error")
     return nodes
