@@ -289,6 +289,7 @@ def _child_env() -> Dict[str, str]:
 
 
 def start_service() -> int:
+    config.ensure_utf8_stdio()
     host, port = _target_host(), _target_port()
     probe = _probe_host()
     url = f"http://localhost:{port}/"
@@ -375,6 +376,7 @@ def start_service() -> int:
 # --------------------------------------------------------------------------
 
 def stop_service() -> int:
+    config.ensure_utf8_stdio()
     port = _target_port()
     probe = _probe_host()
     print("正在停止检测服务...")

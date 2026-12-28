@@ -14,9 +14,24 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 __version__ = "3.3.1"
+
+
+def ensure_utf8_stdio() -> None:
+    """让 stdout / stderr 用 UTF-8 输出。
+
+    Windows 下输出被重定向（管道 / 文件 / CI）或系统代码页不是中文时，控制台编码可能是
+    cp1252 / cp936，直接 print 中文会抛 UnicodeEncodeError；入口处统一重配为 UTF-8，
+    不可重配的流（如测试里的 StringIO）静默跳过。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 

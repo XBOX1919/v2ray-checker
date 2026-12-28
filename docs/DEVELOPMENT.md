@@ -227,7 +227,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `test_web_api.py` | 全部 HTTP 接口、安全响应头、Host/Origin 守卫、畸形 URL 400、目录穿越拦截、清空 |
 | `test_netutil.py` | 本地 HTTP 服务模拟 CDN 断线：Range 断点续传、max_bytes、空响应、重定向域名校验 |
 | `test_subscriptions.py` | 订阅收藏校验/存取、通道节点候选、通道拉取回退 |
-| `test_launcher.py` | netstat 解析、端口探测、默认浏览器探测、Chrome++ 便携版跳过、V2CHECKER_OPEN_BROWSER |
+| `test_launcher.py` | netstat 解析、端口探测、默认浏览器探测、Chrome++ 便携版跳过、V2CHECKER_OPEN_BROWSER、UTF-8 stdio |
 | `test_version.py` | `config.__version__` 与 pyproject / README / index.html / CHANGELOG 一致 |
 
 > 注意：`test_web_api.py` 导入 `web` 时会执行 `eventlet.monkey_patch()`。因此测试里不要用

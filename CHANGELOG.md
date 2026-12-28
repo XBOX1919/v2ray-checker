@@ -30,6 +30,8 @@
 - **任务早期异常会让按钮卡在运行中**：`_run_by_url` / `_run_by_nodes` 的异常统一由 `_fail_job` 收尾并恢复状态。
 - **本机出口 IP 检测受环境代理影响**：`_local_public_ip` 改为强制直连（忽略 `http_proxy` / `https_proxy`）。
 - 布尔参数（如 `speed: "false"`）解析更稳健；`hysteria://` 重建 URI 时不再出现多余 `&`。
+- **Windows 非 UTF-8 控制台 / 重定向输出下打印中文崩溃**：launcher / cli / web 入口统一
+  `config.ensure_utf8_stdio()` 把 stdout / stderr 重配为 UTF-8（修复 Windows CI `test_stop_when_not_running` 失败）。
 
 ### 工程
 

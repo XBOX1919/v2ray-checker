@@ -1369,6 +1369,7 @@ def _setup_file_logging() -> None:
 
 
 def main() -> int:
+    config.ensure_utf8_stdio()
     install_exit_handlers()
     _setup_file_logging()
     logging.getLogger(__name__).info("v2ray-checker %s 启动：http://%s:%s/", __version__, HOST, PORT)

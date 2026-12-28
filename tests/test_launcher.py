@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -109,6 +110,17 @@ class LauncherTest(unittest.TestCase):
                                   lambda args, **kw: popped.append(args)):
             self.assertEqual(launcher.open_in_default_browser("http://localhost:5000/"), "opened")
         self.assertEqual(popped, [[r"C:\Edge\msedge.exe", "http://localhost:5000/"]])
+
+    def test_ensure_utf8_stdio_handles_plain_streams(self):
+        """Windows 重定向 / 非中文代码页下打印中文不再抛 UnicodeEncodeError。"""
+        from v2ray_checker import config
+
+        class Dummy:
+            pass
+
+        config.ensure_utf8_stdio()          # 真实 stdout / stderr 可重配
+        with mock.patch.object(sys, "stdout", Dummy()), mock.patch.object(sys, "stderr", Dummy()):
+            config.ensure_utf8_stdio()      # 没有 reconfigure 的流静默跳过
 
 
 if __name__ == "__main__":

@@ -110,6 +110,7 @@ def _print_proxy_help() -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    config.ensure_utf8_stdio()
     args = build_parser().parse_args(argv)
     t0 = time.time()
 
