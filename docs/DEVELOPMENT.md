@@ -50,7 +50,7 @@
      `route.rules` 把 `in{i}` 路由到 `out{i}`，`final=direct`；
    - xray：每节点一个 `socks` 入站 + 出站，`routing.rules` 按 `inboundTag → outboundTag`；
 4. 等待全部本地端口就绪后，**块内节点并发**（`parallel_foreach`，eventlet 绿线程或线程池）通过各自端口做
-   HTTP 204 验证 + 出口 IP 校验；
+   HTTP 204 验证（目标可由 `parse_probe_url()` 自定义，默认 `http://www.gstatic.com/generate_204`）+ 出口 IP 校验；
 5. 如果整块配置让内核启动失败（某个节点参数让内核拒绝），**自动退回逐节点单实例验证**，保证结果完整；
 6. 块与块之间也并发（`l4_concurrency = clamp(workers // 8, 2, 8)`）。
 
@@ -224,6 +224,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 | `test_kernel_configs.py` | 用真实 sing-box / xray 对单节点与批量配置做 `check`（无二进制自动跳过） |
 | `test_kernels.py` | 能力矩阵、资产匹配、URL 校验、白名单解压、安装失败回滚 |
 | `test_funnel.py` | 进度计数、停止信号、WireGuard 跳过 TCP、L2 失败归因、无内核回退、TOP N 测速顺序 |
+| `test_probe_target.py` | 204 检测目标解析（默认 / 环境变量 / http / https）、非法地址拒绝、公开候选清单、自定义目标透传与非 204 拒绝 |
 | `test_web_api.py` | 全部 HTTP 接口、安全响应头、Host/Origin 守卫、畸形 URL 400、目录穿越拦截、清空 |
 | `test_netutil.py` | 本地 HTTP 服务模拟 CDN 断线：Range 断点续传、max_bytes、空响应、重定向域名校验 |
 | `test_subscriptions.py` | 订阅收藏校验/存取、通道节点候选、通道拉取回退 |
@@ -240,6 +241,8 @@ PYTHONPATH=src python -m unittest discover -s tests -v
   选错内核时会给出「可切换 xxx 内核」的提示。
 - SSR 仅能解析与提示，无法做真实内核验证。
 - 出口 IP 防假阳性依赖 `www.cloudflare.com/cdn-cgi/trace`；若该地址不可达则跳过对比（不影响 204 判定）。
+- 204 检测目标默认 `http://www.gstatic.com/generate_204`，可通过 `V2CHECKER_PROBE_URL` / CLI `--probe-url` / Web 设置切换；
+  自定义地址必须返回 HTTP 204（重定向、登录页、缓存页都会判失败），且不携带 Cookie / 鉴权信息。
 - 进程回收只针对本进程启动的内核（`_ACTIVE_PROCS`）；旧版本或手工启动的进程请用 `stop.bat` 处理。
 - 服务被强杀 / 关窗时 `finally` 来不及删的临时目录（`nodecfg_*`、`batch_*`、`fetchcfg_*` 等，含节点凭据）
   会在下次启动时由 `kernel_probe.cleanup_stale_tmpdirs()` 清理。

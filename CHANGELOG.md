@@ -4,6 +4,32 @@
 
 ---
 
+## [3.4.0] — 2026-12-29
+
+### 新增
+
+- **可配置 204 检测目标**：默认仍为 `http://www.gstatic.com/generate_204`；新增 Web「检测设置 → 204 检测地址」、
+  CLI `--probe-url`、环境变量 `V2CHECKER_PROBE_URL` 三种覆盖方式，留空即用默认。
+- 内置 7 个公开且实测返回 HTTP 204 的探测地址（gstatic、connectivitycheck.gstatic.com、cp.cloudflare.com、
+  connect.rom.miui.com、edge-http.microsoft.com、wifi.vivo.com.cn、conn1.oppomobile.com），
+  在界面里可直接从候选下拉选择；也支持自行填写任意返回 204 的 `http(s)://` 地址（HTTPS 走隧道内端到端 TLS）。
+- `kernel_probe.parse_probe_url()` 统一解析与校验：仅允许 http/https，禁止用户名密码与空白字符，非法端口报错；
+  Web 接口返回 400，CLI 退出码 2。
+- 自定义目标同时作用于 L4 节点验证、测速降级的 RTT 探测、CLI 拉订阅前的代理预检；Web 任务日志与 CLI 输出会显示当前检测目标。
+
+### 问题修复
+
+- **CLI 启动即崩溃**：v3.3.1 的 `cli.py` 调用了 `config.ensure_utf8_stdio()` 却没有导入 `config`，
+  运行 `python -m v2ray_checker.cli` 会直接抛 `NameError`；已补上导入并新增 CLI 回归测试。
+
+### 测试
+
+- 新增 `tests/test_probe_target.py`：默认 / 环境变量 / http / https 解析、非法地址拒绝、公开候选清单有效性、
+  `_check_via_port` 透传自定义目标与非 204 状态拒绝、CLI `--probe-url` 帮助与非法值退出码 2。
+- `tests/test_web_api.py` 增加 `/api/health` 候选清单、`probe_url` 透传与非法值 400 校验。
+
+---
+
 ## [3.3.1] — 2026-12-29
 
 ### 安全与隐私
@@ -244,6 +270,7 @@
 
 - 引入真实内核端到端验证（sing-box 优先、xray 兜底）与五级漏斗、综合评分排序
 
+[3.4.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.4.0
 [3.3.1]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.3.1
 [3.3.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.3.0
 [3.2.0]: https://github.com/hsghsgsg276/v2ray-checker/releases/tag/v3.2.0

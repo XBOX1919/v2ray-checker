@@ -1,9 +1,9 @@
-# v2ray-checker 3.3.1 — 真实内核验证版节点检测
+# v2ray-checker 3.4.0 — 真实内核验证版节点检测
 
 > 端口能通 ≠ 节点能用。本工具用 **sing-box / xray 真实代理内核**建隧道，拿到目标站的真实响应才算通过。
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-3.3.1-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.4.0-blue.svg)](CHANGELOG.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 订阅节点检测工具：输入订阅链接或节点列表，输出**真正能用**的节点并按综合评分排序。
@@ -16,9 +16,9 @@
 只做 `TCP 连接 + TLS 握手` 的检测会把「端口开着但根本不能用」的节点误判为有效（实测假阳性率可以到 90% 以上）。
 本工具的判据是：
 
-> 启动真实内核 → 通过节点自己的隧道 → 拿到 `www.gstatic.com/generate_204` 的 HTTP 204 → 并且出口 IP 与本机直连不同。
+> 启动真实内核 → 通过节点自己的隧道 → 拿到检测目标（默认 `www.gstatic.com/generate_204`）的 HTTP 204 → 并且出口 IP 与本机直连不同。
 
-只有满足上述条件才会被写进结果文件。
+只有满足上述条件才会被写进结果文件。检测目标可改用其他公开 204 地址或自定义 204 URL（见「204 检测目标」）。
 
 ## 核心特性
 
@@ -34,6 +34,7 @@
 | **协议覆盖全** | VLESS（含 REALITY）、VMess、Trojan、Shadowsocks（含插件）、Hysteria、Hysteria2、TUIC、WireGuard、AnyTLS、ShadowTLS、SOCKS、HTTP；SSR 可识别并明确提示内核不支持 |
 | **导出真实可用** | 导出的 URI 主体与通过验证的原始输入逐字节一致（只替换 `#备注+评分`）；写入前做 base64 自检 |
 | **安全默认** | 只监听 `127.0.0.1`；下载接口防目录穿越；CSP / nosniff / 同源 Socket.IO；关闭服务只回收本工具启动的内核 |
+| **204 目标可配置** | 默认 gstatic，界面 / CLI / 环境变量可切换为内置公开 204 地址或自定义 http(s) 地址；内置地址均经并发可用性验证 |
 | **资源回收** | 内核进程登记 + finally 回收 + 临时目录重试删除，检测完不留垃圾目录、不残留进程 |
 
 ## 协议支持矩阵
@@ -95,7 +96,7 @@ Linux / macOS 没有 `.bat` 脚本，直接 `python -m v2ray_checker` 启动即�
      添加订阅只需 备注（可选）+ 链接；拉取统一走**自动**链路（见下文「订阅自动拉取链路」）。
      勾选要检测的订阅后点「开始检测订阅」即可。
 2. **格式检查**：粘贴后点「格式检查」，立即看到总行数、可解析数、格式合格数、重复数、协议分布以及不合格原因（例如 `VLESS uuid 格式非法`、`REALITY 缺少 pbk 公钥`、`SS 加密方式不受支持`）。
-3. **检测设置**：并发数（默认 64）、连接超时（默认 3s）、内核超时、批量验证节点数、订阅代理、隧道测速等，修改后自动保存到浏览器。
+3. **检测设置**：并发数（默认 64）、连接超时（默认 3s）、内核超时、批量验证节点数、订阅代理、隧道测速、204 检测地址等，修改后自动保存到浏览器。
    验证内核的切换在「内核管理」卡片里（分段按钮 `自动 / sing-box / xray`）。
 4. **开始检测**：实时进度条、阶段（L1 解析 / L2 TCP / L3 TLS / L4 内核验证 / L5 测速）、日志和统计。
 5. **检测结果**：可用率、TOP 节点排行、失败原因分布、未解析行提示。
@@ -108,6 +109,26 @@ Linux / macOS 没有 `.bat` 脚本，直接 `python -m v2ray_checker` 启动即�
 > 订阅列表的改动是**即时保存**的：勾选 / 切换拉取方式 / 删除 / 改通道节点都是立刻落盘；
 > 文本框输入 300ms 防抖后自动保存；右上角会显示「未保存… / 保存中… / 已保存 ✓」，
 > 旁边还有「立即保存」按钮；点「开始检测订阅」前会先把未保存的改动存完再发起检测。
+
+### 204 检测目标
+
+检测节点是否真的能出网，靠的是「经隧道请求一个返回 HTTP 204 的地址」。默认目标是
+`http://www.gstatic.com/generate_204`，也可以在「检测设置 → 204 检测地址」里改用其他地址：
+
+| 地址 | 说明 |
+|---|---|
+| `http://www.gstatic.com/generate_204` | 默认 |
+| `http://connectivitycheck.gstatic.com/generate_204` | Google 连通性检测备用域名 |
+| `http://cp.cloudflare.com/generate_204` | Cloudflare 连通性检测 |
+| `http://connect.rom.miui.com/generate_204` | 小米 ROM 连通性检测 |
+| `http://edge-http.microsoft.com/captiveportal/generate_204` | Microsoft 强制门户探测 |
+| `http://wifi.vivo.com.cn/generate_204` | vivo 连通性检测 |
+| `http://conn1.oppomobile.com/generate_204` | 中国移动连通性检测 |
+
+- 输入框留空 = 使用默认（优先环境变量 `V2CHECKER_PROBE_URL`，否则 gstatic）；候选项来自 `/api/health`，也可直接填写任意返回 HTTP 204 的 `http(s)://` 地址；
+- 自定义地址只接受 `http://` / `https://`，不允许携带用户名密码；返回非 204（含 3xx 跳转、门户劫持页）一律判失败，避免假阳性；
+- 同一地址同时用于 L4 节点验证、测速降级时的 RTT 探测（连发 6 次）以及 CLI 拉订阅前的代理预检；登录态 / 需要 Cookie 的地址不适用；
+- 若部分节点到 gstatic 不通但到 Cloudflare / 国内检测地址可达，可切换目标后重测对比，不用改代码。
 
 ### 内核切换
 
@@ -190,9 +211,12 @@ python -m v2ray_checker.cli --paste < nodes.txt
 
 # 选择内核 / 调整批量
 python -m v2ray_checker.cli --file nodes.txt --kernel xray --batch-size 24 --workers 30
+
+# 自定义 204 检测地址（也可用环境变量 V2CHECKER_PROBE_URL）
+python -m v2ray_checker.cli --file nodes.txt --probe-url http://cp.cloudflare.com/generate_204
 ```
 
-常用选项：`--kernel auto|sing-box|xray`、`--no-kernel`（只跑到 L3，快但有假阳性）、`--speed`、`--top N`、`--speed-seconds`、`--workers`、`--kernel-timeout`、`--batch-size`、`--out result`、`--json report.json`、`--proxy`。
+常用选项：`--kernel auto|sing-box|xray`、`--no-kernel`（只跑到 L3，快但有假阳性）、`--speed`、`--top N`、`--speed-seconds`、`--workers`、`--kernel-timeout`、`--batch-size`、`--probe-url`、`--out result`、`--json report.json`、`--proxy`。
 
 ## 节点 URI 格式
 
@@ -251,6 +275,7 @@ v2ray-checker/
 | `V2CHECKER_ALLOWED_HOSTS` | 空 | 追加允许访问 `/api/*` 的 Host 名（逗号分隔，如内网 IP / 机器名）；默认只允许 `localhost` / `127.0.0.1` / `::1` |
 | `V2CHECKER_SECRET_KEY` | 随机生成 | Flask 会话密钥（本项目不依赖 session） |
 | `V2CHECKER_OPEN_BROWSER` | `auto` | 启动后打开页面：`auto` / `off` / `msedge` / `chrome` / `firefox` / exe 路径 |
+| `V2CHECKER_PROBE_URL` | `http://www.gstatic.com/generate_204` | 默认 204 检测地址（界面 / CLI 未单独指定时生效） |
 | `V2CHECKER_BIN_DIR` / `RESULT_DIR` / `TEMP_DIR` / `LOG_DIR` / `DATA_DIR` | 项目根下对应目录 | 自定义目录（`DATA_DIR` 存订阅收藏） |
 
 ## 开发与测试

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>节点检测器 v3.3.1 · 真实内核验证</title>
+<title>节点检测器 v3.4.0 · 真实内核验证</title>
 <script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
 <style>
   :root {
@@ -392,7 +392,7 @@
     <div class="brand">
       <div class="logo">V</div>
       <div>
-        <h1>节点检测器 <span class="ver">v3.3.1</span></h1>
+        <h1>节点检测器 <span class="ver">v3.4.0</span></h1>
         <p>真实内核端到端验证 · 只导出真正可用的节点</p>
       </div>
     </div>
@@ -472,7 +472,9 @@
             <label class="field"><span>并发数（L2/L3，越大越快）</span><input id="optWorkers" type="number" min="1" max="256" step="1" value="64"></label>
             <label class="field"><span>内核超时（秒）</span><input id="optKernelTimeout" type="number" min="3" max="30" step="1" value="8"></label>
             <label class="field"><span>批量验证（每内核节点数）</span><input id="optBatchSize" type="number" min="1" max="64" step="1" value="24"></label>
+            <label class="field"><span>204 检测地址（留空用默认）</span><input id="optProbeUrl" type="text" list="probeUrlList" placeholder="http://www.gstatic.com/generate_204" spellcheck="false" autocomplete="off"><datalist id="probeUrlList"></datalist></label>
           </div>
+          <p class="note">默认目标为 <code>http://www.gstatic.com/generate_204</code>；可从候选项选择其他公开 204 地址，或填写任意返回 HTTP 204 的 http(s) 地址。</p>
           <div class="grid-2">
             <label class="field checkbox"><input type="checkbox" id="optSpeed"><span>启用隧道测速（TOP 节点）</span></label>
             <div class="pair">
@@ -591,7 +593,7 @@
     </div>
   </section>
 
-  <footer class="foot">v2ray-checker v3.3.1 · 本地运行 · 默认仅监听 127.0.0.1 · 仅用于自查自用的节点可用性验证</footer>
+  <footer class="foot">v2ray-checker v3.4.0 · 本地运行 · 默认仅监听 127.0.0.1 · 仅用于自查自用的节点可用性验证</footer>
 </div>
 
 <div class="overlay hidden" id="shutdownOverlay">
@@ -624,7 +626,7 @@
     kernel: 'auto',
   };
 
-  const SETTING_IDS = ['optTimeout', 'optWorkers', 'optKernelTimeout', 'optProxy', 'optSpeed', 'optTop', 'optSpeedSeconds', 'optBatchSize'];
+  const SETTING_IDS = ['optTimeout', 'optWorkers', 'optKernelTimeout', 'optProxy', 'optSpeed', 'optTop', 'optSpeedSeconds', 'optBatchSize', 'optProbeUrl'];
   const KERNEL_KEY = 'v2checker.kernel';
 
   // ---------------- toast ----------------
@@ -699,9 +701,28 @@
       top: Number($('optTop').value) || 10,
       speed_seconds: Number($('optSpeedSeconds').value) || 6,
       batch_size: Number($('optBatchSize').value) || 24,
+      probe_url: ($('optProbeUrl').value || '').trim(),
       kernel: state.kernel || 'auto',
       proxy: ($('optProxy').value || '').trim() || 'none',
     };
+  }
+
+  // 候选公开 204 地址与默认值由服务端提供（/api/health）
+  async function loadProbeTargets() {
+    try {
+      const h = await api('/api/health');
+      const dl = $('probeUrlList');
+      if (dl) {
+        dl.innerHTML = '';
+        (h.probe_urls || []).forEach((u) => {
+          const opt = document.createElement('option');
+          opt.value = u;
+          dl.appendChild(opt);
+        });
+      }
+      const input = $('optProbeUrl');
+      if (input && h.probe_url) input.placeholder = h.probe_url;
+    } catch (e) { /* 候选列表加载失败不影响默认检测 */ }
   }
 
   // ---------------- input tabs ----------------
@@ -1722,6 +1743,7 @@
   }
 
   loadSettings();
+  loadProbeTargets();
   try {
     const savedKernel = localStorage.getItem(KERNEL_KEY);
     if (savedKernel === 'sing-box' || savedKernel === 'xray' || savedKernel === 'auto') state.kernel = savedKernel;

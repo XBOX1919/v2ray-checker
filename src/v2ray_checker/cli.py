@@ -17,8 +17,9 @@ from collections import Counter
 from pathlib import Path
 from typing import List, Optional
 
-from . import __version__
+from . import __version__, config
 from .funnel import run_funnel, run_speed
+from .kernel_probe import parse_probe_url
 from .kernels import KernelNotFound, find_kernel
 from .netutil import fetch_subscription, mask_url
 from .parsing import parse_subscription
@@ -28,14 +29,17 @@ from .pipeline import (
 )
 
 
-def _probe_proxy(proxy: str, timeout: float = 8.0) -> bool:
-    """检查代理是否真的能出网。"""
+def _probe_proxy(proxy: str, probe_url: str = "", expect: int = 204, timeout: float = 8.0) -> bool:
+    """检查代理是否真的能出网（使用与节点检测相同的 204 目标）。"""
     try:
         from urllib.request import ProxyHandler, Request, build_opener
         opener = build_opener(ProxyHandler({"http": proxy, "https": proxy}))
-        req = Request("https://www.gstatic.com/generate_204",
+        req = Request(probe_url or config.default_probe_url(),
                       headers={"User-Agent": "Mozilla/5.0"})
         with opener.open(req, timeout=timeout) as r:
+            if r.status != expect:
+                print(f"   目标返回 HTTP {r.status}（期望 {expect}）")
+                return False
             print(f"✅ 代理可用（HTTP {r.status}）")
             return True
     except Exception as exc:
@@ -92,6 +96,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--json", help="JSON 报告路径")
     ap.add_argument("--proxy", default="http://127.0.0.1:10808",
                     help="拉取订阅用的本地代理（默认 Clash 10808；填 none 表示直连）")
+    ap.add_argument("--probe-url", default="",
+                    help="自定义 204 检测地址（默认取 V2CHECKER_PROBE_URL 或 "
+                         "http://www.gstatic.com/generate_204）")
     return ap
 
 
@@ -114,6 +121,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     t0 = time.time()
 
+    try:
+        probe = parse_probe_url(args.probe_url)
+    except ValueError as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 2
+
     # ---- 1. 收集节点 ----
     nodes: List[NodeSpec] = []
     if args.url:
@@ -122,7 +135,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("🔍 未指定代理，尝试直连拉取订阅")
         else:
             print(f"🔍 检查代理 {proxy} ...")
-            if not _probe_proxy(proxy):
+            if not _probe_proxy(proxy, probe.url, probe.expect_status):
                 _print_proxy_help()
                 return 3
         for u in args.url:
@@ -159,7 +172,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             args.no_kernel = True
 
     # ---- 3. 漏斗 ----
-    print(f"\n开始检测 {len(nodes)} 个节点（并发 {args.workers}，批量 {args.batch_size}）...")
+    print(f"\n检测目标: {probe.url}")
+    print(f"开始检测 {len(nodes)} 个节点（并发 {args.workers}，批量 {args.batch_size}）...")
     last = [0.0]
 
     def progress(done: int, total: int, stage: str) -> None:
@@ -177,6 +191,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         tls_timeout=max(2.0, args.timeout + 1.0),
         kernel_timeout=args.kernel_timeout,
         batch_size=args.batch_size,
+        probe=probe,
         on_progress=progress,
     )
     print()
@@ -184,7 +199,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # ---- 4. 测速 ----
     if args.speed and kernel:
         print(f"\n隧道测速（TOP {args.top}，每节点 {args.speed_seconds:.0f}s）...")
-        run_speed(nodes, kernel, top_n=args.top, seconds=args.speed_seconds)
+        run_speed(nodes, kernel, top_n=args.top, seconds=args.speed_seconds, probe=probe)
         print("测速完成")
 
     # ---- 5. 评分排序 ----

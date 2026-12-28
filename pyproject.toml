@@ -1,6 +1,6 @@
 [project]
 name = "v2ray-checker"
-version = "3.3.1"
+version = "3.4.0"
 description = "订阅节点真实内核端到端检测工具：五级漏斗 + sing-box / xray 批量验证 + 评分排序（Web UI + CLI）"
 readme = "README.md"
 license = { text = "MIT" }

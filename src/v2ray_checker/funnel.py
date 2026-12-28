@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from .concurrency import parallel_foreach
-from .kernel_probe import KernelResult, _kernel_label, verify_nodes
+from .kernel_probe import KernelResult, ProbeTarget, _kernel_label, verify_nodes
 from .pipeline import NodeSpec, probe_tcp, probe_tls, validate_spec
 
 
@@ -55,6 +55,7 @@ def run_funnel(
     kernel_timeout: float = 8.0,
     batch_size: int = 24,
     l4_concurrency: Optional[int] = None,
+    probe: Optional[ProbeTarget] = None,
     stop_flag=None,
     on_progress: Optional[Callable[[int, int, str], None]] = None,
 ) -> List[NodeSpec]:
@@ -148,6 +149,7 @@ def run_funnel(
             timeout=kernel_timeout,
             batch_size=batch_size,
             concurrency=conc,
+            probe=probe,
             on_result=on_result,
             should_stop=lambda: _stopped(stop_flag),
         )
@@ -168,7 +170,13 @@ def run_funnel(
     return nodes
 
 
-def run_speed(nodes: List[NodeSpec], kernel: dict, top_n: int = 10, seconds: float = 6.0) -> None:
+def run_speed(
+    nodes: List[NodeSpec],
+    kernel: dict,
+    top_n: int = 10,
+    seconds: float = 6.0,
+    probe: Optional[ProbeTarget] = None,
+) -> None:
     """只对当前评分最高的 top_n 个可用节点做隧道测速（串行，避免互相抢带宽）。"""
     from .kernel_probe import speed_test
     from .pipeline import apply_scores
@@ -176,7 +184,7 @@ def run_speed(nodes: List[NodeSpec], kernel: dict, top_n: int = 10, seconds: flo
     # 先按现有指标（延迟 / 稳定性）打分排序，再取前 top_n —— 测速名额要留给最优节点
     pool = apply_scores([n for n in nodes if n.accepted])[:max(0, top_n)]
     for n in pool:
-        r = speed_test(n, kernel, seconds=seconds)
+        r = speed_test(n, kernel, seconds=seconds, probe=probe)
         if r.get("ok"):
             n.speed_mode = r.get("measured", "bandwidth")
             n.mbps = r.get("mbps", 0.0)

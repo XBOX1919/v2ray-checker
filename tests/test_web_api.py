@@ -133,6 +133,38 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         r = self.client.post("/api/check", json={"urls": []})
         self.assertEqual(r.status_code, 400)
+        # 非法 204 检测地址直接 400，不进入任务
+        for bad in ("ftp://x/204", "http://u:p@x/204", "not a url", "http://x:99999/204"):
+            with self.subTest(probe_url=bad):
+                r = self.client.post("/api/check_nodes", json={"nodes": self.GOOD, "probe_url": bad})
+                self.assertEqual(r.status_code, 400)
+
+    def test_probe_target_defaults_and_passthrough(self):
+        data = self.client.get("/api/health").get_json()
+        self.assertEqual(data["probe_url"], "http://www.gstatic.com/generate_204")
+        self.assertIn("http://cp.cloudflare.com/generate_204", data["probe_urls"])
+
+        from v2ray_checker import web as web_mod
+        started = {}
+
+        def fake_run(text, opts):
+            started["opts"] = opts
+
+        with mock.patch.object(web_mod, "_try_begin_job", lambda: True), \
+                mock.patch.object(web_mod, "_gspawn", lambda fn, *a: fake_run(*a)):
+            r = self.client.post("/api/check_nodes", json={
+                "nodes": self.GOOD,
+                "probe_url": "https://example.com:8443/204",
+            })
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(started["opts"]["probe_url"], "https://example.com:8443/204")
+
+        # 留空使用默认目标
+        with mock.patch.object(web_mod, "_try_begin_job", lambda: True), \
+                mock.patch.object(web_mod, "_gspawn", lambda fn, *a: fake_run(*a)):
+            r = self.client.post("/api/check_nodes", json={"nodes": self.GOOD, "probe_url": ""})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(started["opts"]["probe_url"], "http://www.gstatic.com/generate_204")
 
     def test_stop_without_job(self):
         data = self.client.post("/api/stop").get_json()

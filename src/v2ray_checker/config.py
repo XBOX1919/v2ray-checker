@@ -17,7 +17,7 @@ import os
 import sys
 from pathlib import Path
 
-__version__ = "3.3.1"
+__version__ = "3.4.0"
 
 
 def ensure_utf8_stdio() -> None:
@@ -60,10 +60,30 @@ DATA_DIR = _env_path("V2CHECKER_DATA_DIR", PROJECT_ROOT / "data")
 GITHUB_API = os.environ.get("V2CHECKER_GITHUB_API", "https://api.github.com").rstrip("/")
 
 # 默认检测目标：能稳定返回 HTTP 204 的站点，用来证明「隧道真的能出网」
+DEFAULT_PROBE_URL = "http://www.gstatic.com/generate_204"
+# 内置公开连通性检测地址（全部为 HTTP 204，适合高并发批量探测）；第一项为默认。
+# 可用环境变量 V2CHECKER_PROBE_URL 或界面 / CLI 参数覆盖，也支持自行填写任意 204 地址。
+PUBLIC_PROBE_URLS = (
+    DEFAULT_PROBE_URL,
+    "http://connectivitycheck.gstatic.com/generate_204",
+    "http://cp.cloudflare.com/generate_204",
+    "http://connect.rom.miui.com/generate_204",
+    "http://edge-http.microsoft.com/captiveportal/generate_204",
+    "http://wifi.vivo.com.cn/generate_204",
+    "http://conn1.oppomobile.com/generate_204",
+)
+PROBE_URL_ENV = "V2CHECKER_PROBE_URL"
+
 DEFAULT_TARGET_HOST = "www.gstatic.com"
 DEFAULT_TARGET_PORT = 80
 DEFAULT_TARGET_PATH = "/generate_204"
 DEFAULT_EXPECT_STATUS = 204
+
+
+def default_probe_url() -> str:
+    """默认 204 检测地址：优先环境变量 ``V2CHECKER_PROBE_URL``，否则内置 gstatic。"""
+    raw = os.environ.get(PROBE_URL_ENV, "").strip()
+    return raw or DEFAULT_PROBE_URL
 
 # 防假阳性：通过隧道访问该地址获取出口 IP，与本机直连出口 IP 对比
 EXIT_IP_HOST = "www.cloudflare.com"

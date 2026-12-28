@@ -31,6 +31,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -880,6 +881,63 @@ def _kernel_session_batch(
 
 
 # --------------------------------------------------------------------------
+# 检测目标（HTTP 204 连通性地址）
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ProbeTarget:
+    """解析后的 204 检测目标，用于在 SOCKS 隧道内发起真实 HTTP(S) 请求。"""
+
+    url: str
+    host: str
+    port: int
+    path: str
+    use_tls: bool = False
+    expect_status: int = config.DEFAULT_EXPECT_STATUS
+
+
+def parse_probe_url(raw: Optional[str] = None) -> ProbeTarget:
+    """校验并解析 204 检测地址；留空时使用内置默认（或环境变量覆盖）地址。
+
+    只接受 http:// 或 https://，不允许携带用户名密码；非法输入抛 ``ValueError``（消息可直接展示）。
+    """
+    raw_text = "" if raw is None else str(raw)
+    text = raw_text.strip() or config.default_probe_url()
+    if any(ch.isspace() for ch in text):
+        raise ValueError("检测地址不能包含空白字符")
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+        host = parts.hostname
+    except ValueError as exc:
+        raise ValueError(f"检测地址格式非法：{exc}") from None
+    scheme = (parts.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError("检测地址必须以 http:// 或 https:// 开头")
+    if not host:
+        raise ValueError("检测地址缺少主机名")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("检测地址不能包含用户名或密码")
+    default_port = 443 if scheme == "https" else 80
+    port = port or default_port
+    if not (1 <= port <= 65535):
+        raise ValueError("检测地址端口超出范围")
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    host_for_url = f"[{host}]" if ":" in host else host
+    port_part = "" if port == default_port else f":{port}"
+    return ProbeTarget(
+        url=f"{scheme}://{host_for_url}{port_part}{path}",
+        host=host,
+        port=port,
+        path=path,
+        use_tls=(scheme == "https"),
+    )
+
+
+# --------------------------------------------------------------------------
 # SOCKS5 客户端 + 真实 HTTP 请求
 # --------------------------------------------------------------------------
 
@@ -1114,16 +1172,17 @@ def _check_via_port(
     timeout: float,
     kver: str,
     log_path: Optional[Path] = None,
+    probe: Optional[ProbeTarget] = None,
 ) -> KernelResult:
     """在已启动的内核会话上，通过指定 SOCKS 端口验证一个节点。"""
     t0 = time.time()
     if node.type == "wireguard":
         timeout = max(timeout, 25.0)
 
+    target = probe or parse_probe_url()
     res = _http_via_socks(
-        socks_port,
-        config.DEFAULT_TARGET_HOST, config.DEFAULT_TARGET_PORT, config.DEFAULT_TARGET_PATH,
-        timeout,
+        socks_port, target.host, target.port, target.path, timeout,
+        use_tls=target.use_tls,
     )
     elapsed = (time.time() - t0) * 1000
 
@@ -1132,10 +1191,10 @@ def _check_via_port(
                             kernel=kver, log_tail=_tail(log_path))
 
     status = res["status"]
-    if status != config.DEFAULT_EXPECT_STATUS:
+    if status != target.expect_status:
         return KernelResult(
             ok=False,
-            reason=f"目标返回 HTTP {status}（期望 {config.DEFAULT_EXPECT_STATUS}）",
+            reason=f"目标返回 HTTP {status}（期望 {target.expect_status}）",
             http_status=status, elapsed_ms=elapsed, kernel=kver, log_tail=_tail(log_path),
         )
 
@@ -1163,6 +1222,7 @@ def verify_node(
     *,
     timeout: float = 8.0,
     startup_timeout: float = 6.0,
+    probe: Optional[ProbeTarget] = None,
 ) -> KernelResult:
     """用真实内核端到端验证单个节点（独立内核实例）。"""
     kver = _kernel_label(kernel)
@@ -1178,7 +1238,9 @@ def verify_node(
         with _kernel_session(
             node, kernel, startup_timeout=startup_timeout, log_prefix="nodecfg_"
         ) as sess:
-            return _check_via_port(node, sess["socks_port"], timeout, kver, sess["log_path"])
+            return _check_via_port(
+                node, sess["socks_port"], timeout, kver, sess["log_path"], probe=probe,
+            )
     except _KernelStartError as exc:
         return KernelResult(ok=False, reason=exc.reason, kernel=kver, log_tail=exc.log_tail)
     except Exception as exc:
@@ -1193,6 +1255,7 @@ def _verify_chunk(
     startup_timeout: float,
     emit: Callable[[NodeSpec, KernelResult], None],
     should_stop: Optional[Callable[[], bool]],
+    probe: Optional[ProbeTarget] = None,
 ) -> None:
     """验证一批节点：先尝试共享一个内核实例；失败则退回逐节点单实例。"""
     kver = _kernel_label(kernel)
@@ -1217,7 +1280,7 @@ def _verify_chunk(
 
             def test_one(node: NodeSpec) -> None:
                 r = _check_via_port(
-                    node, port_of[id(node)], timeout, kver, sess["log_path"],
+                    node, port_of[id(node)], timeout, kver, sess["log_path"], probe=probe,
                 )
                 emit(node, r)
 
@@ -1233,7 +1296,7 @@ def _verify_chunk(
         pass
 
     def one(node: NodeSpec) -> None:
-        r = verify_node(node, kernel, timeout=timeout, startup_timeout=startup_timeout)
+        r = verify_node(node, kernel, timeout=timeout, startup_timeout=startup_timeout, probe=probe)
         emit(node, r)
 
     parallel_foreach(one, chunk, size=min(len(chunk), 4), should_stop=should_stop)
@@ -1247,6 +1310,7 @@ def verify_nodes(
     startup_timeout: float = 6.0,
     batch_size: int = 24,
     concurrency: int = 4,
+    probe: Optional[ProbeTarget] = None,
     on_result: Optional[Callable[[NodeSpec, KernelResult], None]] = None,
     should_stop: Optional[Callable[[], bool]] = None,
 ) -> None:
@@ -1256,6 +1320,7 @@ def verify_nodes(
     不在本函数内修改节点字段，由调用方决定如何落库。
     """
     kver = _kernel_label(kernel)
+    target = probe or parse_probe_url()
     batch_size = max(1, int(batch_size))
     concurrency = max(1, int(concurrency))
 
@@ -1285,7 +1350,7 @@ def verify_nodes(
         try:
             _verify_chunk(
                 chunk, kernel, timeout=timeout, startup_timeout=startup_timeout,
-                emit=emit, should_stop=should_stop,
+                emit=emit, should_stop=should_stop, probe=target,
             )
         finally:
             # 被 should_stop 跳过的节点也要有结果，避免进度永远差几个
@@ -1392,6 +1457,7 @@ def speed_test(
     kernel: Dict[str, Any],
     *,
     seconds: float = 6.0,
+    probe: Optional[ProbeTarget] = None,
 ) -> Dict[str, Any]:
     """Level 5：真实性能测量。
 
@@ -1402,6 +1468,7 @@ def speed_test(
     if not ok:
         return {"ok": False, "reason": why, "mbps": 0.0}
 
+    target = probe or parse_probe_url()
     last_err = "测速站不可达"
     try:
         with _kernel_session(
@@ -1436,11 +1503,11 @@ def speed_test(
     except Exception as exc:
         last_err = f"{type(exc).__name__}: {str(exc)[:70]}"
 
-    rtt = _rtt_probe(node, kernel, count=6)
+    rtt = _rtt_probe(node, kernel, count=6, probe=target)
     if rtt["ok"]:
         rtt["measured"] = "rtt"
         rtt["mbps"] = 0.0
-        rtt["target"] = config.DEFAULT_TARGET_HOST
+        rtt["target"] = target.host
         rtt["note"] = (
             f"测速站不可达（{last_err}），降级为 RTT 探测："
             f"平均 {rtt['avg_ms']:.0f}ms，抖动 {rtt['jitter_ms']:.0f}ms"
@@ -1459,8 +1526,10 @@ def _rtt_probe(
     kernel: Dict[str, Any],
     *,
     count: int = 6,
+    probe: Optional[ProbeTarget] = None,
 ) -> Dict[str, Any]:
-    """连发若干次 generate_204，统计 RTT 与抖动（标准差）。"""
+    """连发若干次 204 探测，统计 RTT 与抖动（标准差）。"""
+    target = probe or parse_probe_url()
     try:
         with _kernel_session(
             node, kernel, startup_timeout=6.0, log_prefix="nodertt_"
@@ -1469,11 +1538,10 @@ def _rtt_probe(
             for _ in range(count):
                 t0 = time.time()
                 r = _http_via_socks(
-                    sess["socks_port"],
-                    config.DEFAULT_TARGET_HOST, config.DEFAULT_TARGET_PORT,
-                    config.DEFAULT_TARGET_PATH, timeout=6.0,
+                    sess["socks_port"], target.host, target.port, target.path,
+                    timeout=6.0, use_tls=target.use_tls,
                 )
-                if not r["ok"] or r.get("status") != config.DEFAULT_EXPECT_STATUS:
+                if not r["ok"] or r.get("status") != target.expect_status:
                     return {"ok": False, "reason": r.get("reason", "非 204 响应")}
                 rtts.append((time.time() - t0) * 1000)
 

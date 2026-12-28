@@ -69,7 +69,7 @@ from .kernels import (                                                    # noqa
     find_kernel, list_kernels,
 )
 from .kernel_probe import (  # noqa: E402
-    active_pids, cleanup_active_kernels, cleanup_stale_tmpdirs, speed_test,
+    active_pids, cleanup_active_kernels, cleanup_stale_tmpdirs, parse_probe_url, speed_test,
 )
 from .netutil import FetchError, fetch_subscription, mask_url              # noqa: E402
 from .parsing import analyze_input, parse_subscription_checked            # noqa: E402
@@ -338,6 +338,7 @@ def _extract_opts(data: Dict[str, Any]) -> Dict[str, Any]:
         "top": _clamped_int(data.get("top"), 10, 1, 100),
         "speed_seconds": _clamped_float(data.get("speed_seconds"), 6.0, 2.0, 30.0),
         "batch_size": _clamped_int(data.get("batch_size"), 24, 1, 64),
+        "probe_url": parse_probe_url(data.get("probe_url")).url,
         "proxy": _extract_proxy(data),
         "kernel": kernel,
     }
@@ -501,6 +502,8 @@ def health():
         "pid": os.getpid(),
         "kernel_pids": active_pids(),
         "is_running": bool(checking_status.get("is_running")),
+        "probe_url": parse_probe_url().url,
+        "probe_urls": list(config.PUBLIC_PROBE_URLS),
     })
 
 
@@ -1184,6 +1187,15 @@ def _execute_inner(nodes: List, opts: Dict[str, Any], mode: str) -> None:
         kernel = None
         kernel_info = {"version_str": "未启用"}
 
+    # ---- 目标 ----
+    try:
+        probe = parse_probe_url(opts.get("probe_url"))
+    except ValueError as exc:
+        _abort_job(str(exc))
+        return
+    opts["probe_url"] = probe.url
+    add_log(f"检测目标：{probe.url}", "info")
+
     # ---- 进度回调：每个节点恰好计数一次；批量时做节流与防刷屏 ----
     valid_box = [0]
     seen_stages: set = set()
@@ -1244,6 +1256,7 @@ def _execute_inner(nodes: List, opts: Dict[str, Any], mode: str) -> None:
         tls_timeout=max(2.0, opts["timeout"] + 1.0),
         kernel_timeout=opts["kernel_timeout"],
         batch_size=opts["batch_size"],
+        probe=probe,
         stop_flag=_stop_flag,
         on_progress=progress_cb,
     )
@@ -1268,7 +1281,7 @@ def _execute_inner(nodes: List, opts: Dict[str, Any], mode: str) -> None:
                     current_node=f"测速 {i}/{total_pool}",
                     elapsed=_elapsed(),
                 )
-                r = speed_test(n, kernel, seconds=opts["speed_seconds"])
+                r = speed_test(n, kernel, seconds=opts["speed_seconds"], probe=probe)
                 if r.get("ok"):
                     n.speed_mode = r.get("measured", "bandwidth")
                     n.mbps = r.get("mbps", 0.0)

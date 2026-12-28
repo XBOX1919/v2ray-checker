@@ -116,7 +116,7 @@ class FunnelTest(unittest.TestCase):
         mid = NodeSpec(type="vless", kernel_ok=True, valid=True, stage="L4", tcp_latency=180)
         tried = []
 
-        def fake_speed(node, kernel, seconds=6.0):
+        def fake_speed(node, kernel, seconds=6.0, probe=None):
             tried.append(node)
             return {"ok": False, "reason": "mock"}
 
