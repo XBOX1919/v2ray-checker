@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>节点检测器 v3.0.0 · 真实内核验证</title>
+<script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
+<style>
+  :root {
+    --bg: #f4f6fb;
+    --card: #ffffff;
+    --line: #e5e9f2;
+    --line-strong: #d5dbe8;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --primary: #2563eb;
+    --primary-soft: #eff4ff;
+    --ok: #16a34a;
+    --ok-soft: #ecfdf5;
+    --warn: #d97706;
+    --warn-soft: #fffbeb;
+    --bad: #dc2626;
+    --bad-soft: #fef2f2;
+    --purple: #7c3aed;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 8px 24px rgba(15, 23, 42, .05);
+    --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.5;
+    padding: 20px 20px 40px;
+  }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); font-weight: 400; font-size: 12px; }
+
+  .wrap { max-width: 1280px; margin: 0 auto; }
+
+  /* ---------- top bar ---------- */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    margin-bottom: 18px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 12px; flex: 0 0 auto;
+    background: linear-gradient(135deg, #2563eb, #7c3aed);
+    color: #fff; font-weight: 800; font-size: 20px;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 6px 16px rgba(37, 99, 235, .28);
+  }
+  .brand h1 { font-size: 20px; font-weight: 700; letter-spacing: .2px; display: flex; align-items: center; gap: 8px; }
+  .ver { font-size: 11px; font-weight: 600; color: var(--primary); background: var(--primary-soft); padding: 2px 8px; border-radius: 999px; }
+  .brand p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .topbar-actions { display: flex; align-items: center; gap: 10px; }
+  .server-state {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 12px; border-radius: 999px; background: var(--card);
+    border: 1px solid var(--line); font-size: 12px; color: var(--muted);
+  }
+  .server-state .dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; }
+  .server-state.online .dot { background: var(--ok); }
+  .server-state.running .dot { background: var(--primary); animation: pulse 1.2s ease-in-out infinite; }
+  .server-state.offline .dot { background: var(--bad); }
+  @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1);} 50% { opacity: .45; transform: scale(.8);} }
+
+  /* ---------- buttons ---------- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    border: 1px solid transparent; border-radius: 9px; cursor: pointer;
+    padding: 8px 16px; font-size: 13px; font-weight: 600;
+    transition: background .15s, border-color .15s, color .15s, box-shadow .15s, transform .05s;
+    white-space: nowrap; user-select: none;
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.primary { background: var(--primary); color: #fff; box-shadow: 0 4px 12px rgba(37, 99, 235, .22); }
+  .btn.primary:hover:not(:disabled) { background: #1d4ed8; }
+  .btn.ghost { background: var(--card); border-color: var(--line); color: var(--text); }
+  .btn.ghost:hover:not(:disabled) { border-color: var(--line-strong); background: #f8fafc; }
+  .btn.danger-ghost { background: var(--card); border-color: #fecaca; color: var(--bad); }
+  .btn.danger-ghost:hover:not(:disabled) { background: var(--bad-soft); }
+  .btn.primary-ghost { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
+  .btn.primary-ghost:hover:not(:disabled) { background: #dbeafe; }
+  .btn.small { padding: 5px 11px; font-size: 12px; border-radius: 7px; }
+  .link-btn { border: 0; background: transparent; color: var(--primary); cursor: pointer; font-size: 12px; padding: 2px 4px; }
+  .link-btn:hover { text-decoration: underline; }
+
+  /* ---------- cards & layout ---------- */
+  .layout { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+  .col-left, .col-right { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 18px; min-width: 0;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .card-head h2 { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .head-actions, .log-tools { display: flex; align-items: center; gap: 8px; }
+
+  /* ---------- tabs & textarea ---------- */
+  .tabs { display: inline-flex; background: #eef1f7; border-radius: 9px; padding: 3px; gap: 2px; }
+  .tab {
+    border: 0; background: transparent; padding: 5px 12px; border-radius: 7px;
+    font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer;
+  }
+  .tab.active { background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(15, 23, 42, .1); }
+  textarea {
+    width: 100%; height: 190px; resize: vertical; padding: 12px;
+    border: 1px solid var(--line-strong); border-radius: 10px; background: #fbfcfe;
+    font-family: var(--mono); font-size: 12px; line-height: 1.55; outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); background: #fff; }
+  .field-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .actions { display: flex; gap: 10px; margin-top: 14px; }
+  .actions .btn { flex: 1; padding: 10px 16px; font-size: 14px; }
+
+  /* ---------- settings ---------- */
+  details.settings { margin-top: 16px; border-top: 1px dashed var(--line); padding-top: 12px; }
+  details.settings summary { cursor: pointer; font-size: 13px; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; }
+  details.settings summary::-webkit-details-marker { display: none; }
+  details.settings summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+  details.settings[open] summary::before { transform: rotate(90deg); }
+  .summary-hint { font-weight: 400; font-size: 11px; color: var(--muted); margin-left: auto; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .field input[type="number"], .field input[type="text"], .field select {
+    width: 100%; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 8px;
+    background: #fbfcfe; font-size: 13px; color: var(--text); outline: none;
+  }
+  .field select { cursor: pointer; }
+  .field input:focus, .field select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); background: #fff; }
+  .field.checkbox { flex-direction: row; align-items: center; gap: 8px; padding-top: 18px; color: var(--text); font-size: 13px; }
+  .field.checkbox input { width: 16px; height: 16px; accent-color: var(--primary); }
+  .note {
+    margin-top: 14px; padding: 10px 12px; border-radius: 10px;
+    background: #f8fafc; border: 1px solid var(--line);
+    font-size: 12px; color: var(--muted); line-height: 1.6;
+  }
+
+  /* ---------- 格式检查 ---------- */
+  .format-panel {
+    margin-top: 10px; border: 1px solid var(--line); border-radius: 10px;
+    background: #f8fafc; padding: 12px; font-size: 12px;
+  }
+  .format-head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+  .format-head .ok { color: var(--ok); font-weight: 700; }
+  .format-head .bad { color: var(--bad); font-weight: 700; }
+  .format-head .warn { color: var(--warn); font-weight: 700; }
+  .format-sub { font-size: 11px; color: var(--muted); margin: 6px 0 4px; font-weight: 600; }
+  .format-list { margin: 0; padding: 0; list-style: none; max-height: 170px; overflow-y: auto; }
+  .format-list li { padding: 3px 0; border-bottom: 1px dashed #e8edf5; word-break: break-all; color: #475569; }
+  .format-list li:last-child { border-bottom: 0; }
+  .format-list .tag { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 4px; background: var(--bad-soft); color: var(--bad); font-weight: 600; }
+  .format-protos { display: flex; flex-wrap: wrap; gap: 6px; }
+  .format-protos span { background: #eef2f9; border-radius: 999px; padding: 2px 9px; font-size: 11px; color: #475569; }
+
+  /* ---------- 内核管理 ---------- */
+  .kernel-list { display: flex; flex-direction: column; gap: 9px; }
+  .kernel-row {
+    border: 1px solid var(--line); border-radius: 10px; background: #fbfcfe;
+    padding: 11px 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .kernel-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .kernel-name { font-weight: 700; font-size: 13px; }
+  .kernel-badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .kernel-badge.on { background: var(--ok-soft); color: var(--ok); }
+  .kernel-badge.off { background: #f1f5f9; color: var(--muted); }
+  .kernel-meta { font-size: 11px; color: var(--muted); word-break: break-all; }
+  .kernel-protos { display: flex; flex-wrap: wrap; gap: 4px; }
+  .kernel-protos span { background: #eef2f9; border-radius: 5px; padding: 1px 6px; font-size: 10.5px; color: #64748b; }
+  .kernel-actions { display: flex; gap: 8px; align-items: center; }
+  .kernel-dl { margin-top: 10px; }
+  .kernel-dl-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 5px; gap: 10px; }
+  .kernel-dl-head span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kernel-dl.error .kernel-dl-head { color: var(--bad); }
+
+  /* ---------- progress ---------- */ */
+  .pill {
+    font-size: 11px; font-weight: 600; padding: 2px 10px; border-radius: 999px;
+    background: #f1f5f9; color: var(--muted);
+  }
+  .pill.running { background: var(--primary-soft); color: var(--primary); }
+  .pill.done { background: var(--ok-soft); color: var(--ok); }
+  .pill.error { background: var(--bad-soft); color: var(--bad); }
+  .progress { height: 9px; border-radius: 999px; background: #e9edf5; overflow: hidden; }
+  .progress-bar { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, #3b82f6, #7c3aed); transition: width .3s ease; }
+  .progress-meta { display: flex; justify-content: space-between; gap: 10px; margin-top: 7px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .current-line {
+    margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #f8fafc;
+    font-family: var(--mono); font-size: 12px; color: #475569;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  .stat { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 10px 6px; text-align: center; }
+  .stat b { display: block; font-size: 20px; font-weight: 700; line-height: 1.2; }
+  .stat span { font-size: 11px; color: var(--muted); }
+  .stat.ok b { color: var(--ok); }
+  .stat.bad b { color: var(--bad); }
+
+  /* ---------- log ---------- */
+  .log-card { display: flex; flex-direction: column; min-height: 100%; }
+  .log-box {
+    height: 430px; overflow-y: auto; border-radius: 10px; background: #0f172a;
+    padding: 10px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.65;
+  }
+  .log-box::-webkit-scrollbar { width: 8px; }
+  .log-box::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+  .log-empty { color: #64748b; padding: 6px 2px; }
+  .log-line { display: flex; gap: 8px; padding: 1px 0; word-break: break-word; }
+  .log-time { color: #64748b; flex: 0 0 auto; }
+  .log-msg { white-space: pre-wrap; color: #cbd5e1; }
+  .log-line.success .log-msg { color: #4ade80; }
+  .log-line.warning .log-msg { color: #fbbf24; }
+  .log-line.error .log-msg { color: #f87171; }
+  .mini-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .mini-check input { accent-color: var(--primary); }
+
+  /* ---------- results ---------- */
+  .results-card, .files-card { margin-top: 16px; }
+  .empty-block { padding: 26px 12px; text-align: center; color: var(--muted); font-size: 13px; background: #f8fafc; border-radius: 10px; border: 1px dashed var(--line-strong); }
+  .empty-block.small { padding: 16px 12px; font-size: 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-bottom: 16px; }
+  @media (max-width: 960px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 560px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi { background: #f8fafc; border: 1px solid var(--line); border-radius: 11px; padding: 12px 8px; text-align: center; }
+  .kpi b { display: block; font-size: 22px; font-weight: 700; line-height: 1.25; }
+  .kpi b.small { font-size: 12px; font-weight: 600; line-height: 1.5; word-break: break-word; }
+  .kpi span { font-size: 11px; color: var(--muted); }
+  .kpi.ok b { color: var(--ok); }
+  .kpi.warn b { color: var(--warn); }
+  .kpi.bad b { color: var(--bad); }
+  .kpi.text { display: flex; flex-direction: column; justify-content: center; }
+
+  .result-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; }
+  .result-grid > * { min-width: 0; }
+  .table-wrap { max-width: 100%; }
+  @media (max-width: 960px) { .result-grid { grid-template-columns: 1fr; } }
+  .subhead { font-size: 13px; font-weight: 700; margin-bottom: 8px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .hint { font-size: 11px; font-weight: 400; color: var(--muted); }
+  .table-wrap { max-height: 380px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .data-table thead th {
+    position: sticky; top: 0; background: #f8fafc; color: var(--muted); text-align: left;
+    font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; z-index: 1;
+  }
+  .data-table td { padding: 8px 10px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+  .data-table tr:last-child td { border-bottom: 0; }
+  .data-table tbody tr:hover td { background: #f8fafc; }
+  .col-rank { color: var(--muted); width: 34px; }
+  .col-node { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .col-score { color: var(--ok); font-weight: 700; }
+  .col-lat { color: var(--primary); }
+  .col-speed { color: var(--warn); }
+  .table-empty { text-align: center; color: var(--muted); padding: 22px 10px !important; }
+
+  .fail-list { display: flex; flex-direction: column; gap: 9px; max-height: 380px; overflow-y: auto; padding-right: 2px; }
+  .fail-row { display: flex; align-items: flex-start; gap: 10px; }
+  .fail-count {
+    flex: 0 0 auto; min-width: 38px; text-align: center; padding: 2px 7px; border-radius: 6px;
+    background: var(--bad-soft); color: var(--bad); font-weight: 700; font-size: 12px;
+  }
+  .fail-mid { flex: 1; min-width: 0; }
+  .fail-label { font-size: 12px; color: #475569; margin-bottom: 4px; word-break: break-word; }
+  .fail-bar { height: 5px; border-radius: 3px; background: #eef1f7; overflow: hidden; }
+  .fail-fill { height: 100%; border-radius: 3px; background: linear-gradient(90deg, #f87171, #fb923c); }
+
+  /* ---------- files ---------- */
+  .file-list { display: flex; flex-direction: column; gap: 8px; }
+  .file-row {
+    display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 10px; background: #fbfcfe;
+  }
+  .file-row:hover { background: #f8fafc; }
+  .file-badge { flex: 0 0 auto; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+  .file-badge.blue { background: #eff6ff; color: #2563eb; }
+  .file-badge.green { background: #ecfdf5; color: #16a34a; }
+  .file-badge.purple { background: #f5f3ff; color: #7c3aed; }
+  .file-badge.gray { background: #f1f5f9; color: #64748b; }
+  .file-info { flex: 1; min-width: 0; }
+  .file-name { font-family: var(--mono); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-meta { font-size: 11px; color: var(--muted); margin-top: 1px; }
+  .file-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+
+  /* ---------- toast & overlay ---------- */
+  .toast-wrap { position: fixed; top: 18px; right: 18px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 36px)); }
+  .toast {
+    padding: 10px 14px; border-radius: 10px; background: #1e293b; color: #fff; font-size: 13px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, .25); animation: toastIn .2s ease;
+  }
+  .toast.success { background: #15803d; }
+  .toast.error { background: #b91c1c; }
+  .toast.warn { background: #b45309; }
+  .toast.out { opacity: 0; transform: translateY(-4px); transition: all .2s ease; }
+  @keyframes toastIn { from { opacity: 0; transform: translateY(-6px);} to { opacity: 1; transform: none;} }
+
+  .overlay {
+    position: fixed; inset: 0; z-index: 1200; background: rgba(15, 23, 42, .55);
+    display: flex; align-items: center; justify-content: center; padding: 20px;
+  }
+  .overlay-card { background: #fff; border-radius: 16px; padding: 28px 30px; text-align: center; max-width: 400px; width: 100%; box-shadow: 0 24px 60px rgba(0,0,0,.3); }
+  .overlay-card h2 { font-size: 18px; margin-bottom: 8px; }
+  .overlay-card p { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+
+  footer.foot { text-align: center; color: #9ca3af; font-size: 12px; margin-top: 22px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="toast-wrap" id="toastWrap"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">V</div>
+      <div>
+        <h1>节点检测器 <span class="ver">v3.0.0</span></h1>
+        <p>真实内核端到端验证 · 只导出真正可用的节点</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="server-state" id="serverState"><i class="dot"></i><span id="serverText">连接中…</span></span>
+      <button class="btn ghost small" id="btnShutdown">关闭服务</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <div class="col-left">
+      <!-- 输入卡片 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>检测输入</h2>
+          <div class="tabs" role="tablist">
+            <button class="tab active" id="tabNodes" data-mode="nodes" role="tab">节点列表</button>
+            <button class="tab" id="tabUrls" data-mode="urls" role="tab">订阅链接</button>
+          </div>
+        </div>
+
+        <div id="paneNodes">
+          <textarea id="nodeInput" spellcheck="false" placeholder="每行粘贴一个节点 URI（不限数量，上万条也可以），例如：&#10;vless://uuid@host:443?security=tls&type=ws&path=/ws#我的节点&#10;vmess://...  trojan://...  ss://...  hysteria2://...  tuic://...  anytls://...&#10;wireguard://...  socks5://...  http://user:pass@host:port#名字"></textarea>
+          <div class="field-foot">
+            <span id="nodeCount">0 个节点</span>
+            <span>
+              <button class="link-btn" id="btnFormatCheck">格式检查</button>
+              <button class="link-btn" id="btnClearNodes">清空输入</button>
+            </span>
+          </div>
+          <div class="format-panel hidden" id="formatPanel"></div>
+        </div>
+
+        <div id="paneUrls" class="hidden">
+          <textarea id="urlInput" spellcheck="false" placeholder="每行一个订阅链接（http/https）&#10;https://example.com/api/v1/client/subscribe?token=...&#10;注：拉取订阅需要本机已有可用的代理，或使用「节点列表」直接粘贴节点"></textarea>
+          <div class="field-foot">
+            <span id="urlCount">0 个链接</span>
+            <button class="link-btn" id="btnClearUrls">清空输入</button>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="btn primary" id="btnStart">开始检测节点</button>
+          <button class="btn danger-ghost" id="btnStop" disabled>停止</button>
+        </div>
+
+        <details class="settings" open>
+          <summary>检测设置 <span class="summary-hint">修改后自动保存</span></summary>
+          <div class="grid-2">
+            <label class="field"><span>验证内核（可切换）</span>
+              <select id="optKernel">
+                <option value="auto">自动（sing-box 优先）</option>
+                <option value="sing-box">sing-box（协议最全）</option>
+                <option value="xray">xray（支持 XHTTP / kcp）</option>
+              </select>
+            </label>
+            <label class="field"><span>订阅拉取代理</span><input id="optProxy" type="text" value="http://127.0.0.1:10808" placeholder="none 表示直连"></label>
+            <label class="field"><span>连接超时（秒）</span><input id="optTimeout" type="number" min="1" max="15" step="1" value="4"></label>
+            <label class="field"><span>并发数（L2/L3）</span><input id="optWorkers" type="number" min="1" max="128" step="1" value="30"></label>
+            <label class="field"><span>内核超时（秒）</span><input id="optKernelTimeout" type="number" min="3" max="30" step="1" value="8"></label>
+            <label class="field"><span>批量验证（每内核节点数）</span><input id="optBatchSize" type="number" min="1" max="64" step="1" value="24"></label>
+          </div>
+          <div class="grid-2">
+            <label class="field checkbox"><input type="checkbox" id="optSpeed"><span>启用隧道测速（TOP 节点）</span></label>
+            <div class="pair">
+              <label class="field"><span>测速数量</span><input id="optTop" type="number" min="1" max="100" value="10"></label>
+              <label class="field"><span>每节点秒数</span><input id="optSpeedSeconds" type="number" min="2" max="30" value="6"></label>
+            </div>
+          </div>
+        </details>
+
+        <p class="note">只有通过 sing-box / xray 真实隧道并拿到目标站 HTTP 204 的节点才会写入结果文件；导出的 URI 与验证时使用的原始参数逐字节一致。节点数量不设上限，上千个节点会自动批量共享内核验证。</p>
+      </section>
+
+      <!-- 进度卡片 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>检测进度</h2>
+          <span class="pill" id="stagePill">空闲</span>
+        </div>
+        <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+        <div class="progress-meta">
+          <span id="progressPct">0%</span>
+          <span id="elapsedText">耗时 0.0s</span>
+          <span id="kernelInfo">内核：未加载</span>
+        </div>
+        <div class="current-line" id="currentNode">等待开始…</div>
+        <div class="stats">
+          <div class="stat"><b id="statTotal">0</b><span>总节点</span></div>
+          <div class="stat"><b id="statChecked">0</b><span>已检测</span></div>
+          <div class="stat ok"><b id="statValid">0</b><span>可用</span></div>
+          <div class="stat bad"><b id="statInvalid">0</b><span>失败</span></div>
+        </div>
+      </section>
+
+      <!-- 内核管理卡片 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>内核管理</h2>
+          <span class="muted">切换内核在「检测设置」里选</span>
+        </div>
+        <div class="kernel-list" id="kernelList"><div class="empty-block small">正在读取内核状态…</div></div>
+        <div class="kernel-dl hidden" id="kernelDl">
+          <div class="kernel-dl-head"><span id="kernelDlText">—</span><span id="kernelDlPct">0%</span></div>
+          <div class="progress"><div class="progress-bar" id="kernelDlBar"></div></div>
+        </div>
+        <p class="note">安装包来自 GitHub Releases 官方仓库；下载后校验 SHA-256 并运行 <code>version</code> 验证，失败会自动恢复旧版本。</p>
+      </section>
+    </div>
+
+    <div class="col-right">
+      <!-- 日志卡片 -->
+      <section class="card" style="height:100%;">
+        <div class="card-head">
+          <h2>实时日志 <span class="muted" id="logCount">0 条</span></h2>
+          <div class="log-tools">
+            <label class="mini-check"><input type="checkbox" id="autoScroll" checked><span>自动滚动</span></label>
+            <button class="btn ghost small" id="btnClearLogs">清空日志</button>
+          </div>
+        </div>
+        <div class="log-box" id="logBox">
+          <div class="log-empty">等待开始检测…</div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- 结果卡片 -->
+  <section class="card results-card">
+    <div class="card-head">
+      <h2>检测结果</h2>
+      <span class="muted" id="resultMeta"></span>
+    </div>
+    <div class="empty-block" id="resultEmpty">完成一次检测后，这里会显示真实可用节点、失败原因分布和本次导出文件。</div>
+    <div id="resultBody" class="hidden">
+      <div class="kpis" id="kpiRow"></div>
+      <div id="parseErrorNote" class="hidden" style="margin-bottom:12px;"></div>
+      <div class="result-grid">
+        <div>
+          <div class="subhead">可用节点排行 <span class="hint">综合评分：稳定性 45% · 速度 30% · 延迟 20%</span></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th><th>节点</th><th>协议</th><th>评分</th><th>延迟</th><th>抖动</th><th>速度</th>
+                </tr>
+              </thead>
+              <tbody id="topBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <div class="subhead">失败原因分布</div>
+          <div class="fail-list" id="failList"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 文件卡片 -->
+  <section class="card files-card">
+    <div class="card-head">
+      <h2>结果文件 <span class="muted" id="fileCount">0 个</span></h2>
+      <div class="head-actions">
+        <button class="btn ghost small" id="btnRefresh">刷新</button>
+        <button class="btn danger-ghost small" id="btnClearAll">清空全部</button>
+      </div>
+    </div>
+    <div class="file-list" id="fileList">
+      <div class="empty-block small">暂无结果文件</div>
+    </div>
+  </section>
+
+  <footer class="foot">v2ray-checker v3.0.0 · 本地运行 · 默认仅监听 127.0.0.1 · 仅用于自查自用的节点可用性验证</footer>
+</div>
+
+<div class="overlay hidden" id="shutdownOverlay">
+  <div class="overlay-card">
+    <h2>服务已关闭</h2>
+    <p>本地检测服务和由本工具启动的内核进程已退出。<br>需要重新启动请双击项目目录的 start_v2.bat。</p>
+    <button class="btn primary" onclick="location.reload()">重新连接</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    mode: 'nodes',
+    running: false,
+    starting: false,
+    lastRunning: null,
+    logCount: -1,
+    shutdown: false,
+    status: null,
+    online: false,
+    kernels: [],
+    kernelDl: null,
+  };
+
+  const SETTING_IDS = ['optTimeout', 'optWorkers', 'optKernelTimeout', 'optProxy', 'optSpeed', 'optTop', 'optSpeedSeconds', 'optKernel', 'optBatchSize'];
+
+  // ---------------- toast ----------------
+  function toast(message, type, ms) {
+    const wrap = $('toastWrap');
+    const el = document.createElement('div');
+    el.className = 'toast ' + (type || 'info');
+    el.textContent = String(message == null ? '' : message);
+    wrap.appendChild(el);
+    const timeout = ms || 3200;
+    setTimeout(() => {
+      el.classList.add('out');
+      setTimeout(() => el.remove(), 220);
+    }, timeout);
+  }
+
+  // ---------------- api ----------------
+  async function api(url, options) {
+    const res = await fetch(url, options);
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok) {
+      const msg = (data && (data.message || data.error)) || ('请求失败（HTTP ' + res.status + '）');
+      const err = new Error(msg);
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  }
+
+  // ---------------- settings ----------------
+  function loadSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('v2checker.settings') || '{}');
+      SETTING_IDS.forEach((id) => {
+        const el = $(id);
+        if (!el || saved[id] === undefined) return;
+        if (el.type === 'checkbox') el.checked = !!saved[id];
+        else el.value = saved[id];
+      });
+    } catch (e) { /* ignore broken storage */ }
+  }
+
+  function saveSettings() {
+    try {
+      const out = {};
+      SETTING_IDS.forEach((id) => {
+        const el = $(id);
+        if (!el) return;
+        out[id] = el.type === 'checkbox' ? el.checked : el.value;
+      });
+      localStorage.setItem('v2checker.settings', JSON.stringify(out));
+    } catch (e) { /* ignore */ }
+  }
+
+  function readOpts() {
+    return {
+      timeout: Number($('optTimeout').value) || 4,
+      workers: Number($('optWorkers').value) || 30,
+      kernel_timeout: Number($('optKernelTimeout').value) || 8,
+      speed: $('optSpeed').checked,
+      top: Number($('optTop').value) || 10,
+      speed_seconds: Number($('optSpeedSeconds').value) || 6,
+      batch_size: Number($('optBatchSize').value) || 24,
+      kernel: $('optKernel').value || 'auto',
+      proxy: ($('optProxy').value || '').trim() || 'none',
+    };
+  }
+
+  // ---------------- input tabs ----------------
+  function setMode(mode) {
+    state.mode = mode === 'urls' ? 'urls' : 'nodes';
+    $('tabNodes').classList.toggle('active', state.mode === 'nodes');
+    $('tabUrls').classList.toggle('active', state.mode === 'urls');
+    $('paneNodes').classList.toggle('hidden', state.mode !== 'nodes');
+    $('paneUrls').classList.toggle('hidden', state.mode !== 'urls');
+    $('btnStart').textContent = state.mode === 'nodes' ? '开始检测节点' : '开始检测订阅';
+    updateCounts();
+  }
+
+  // ---------------- 格式检查 ----------------
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function renderFormatReport(r) {
+    const panel = $('formatPanel');
+    panel.innerHTML = '';
+    panel.classList.remove('hidden');
+
+    const head = el('div', 'format-head');
+    head.appendChild(el('span', '', '共 ' + r.total_lines + ' 行'));
+    head.appendChild(el('span', 'ok', '格式合格 ' + r.valid));
+    head.appendChild(el('span', r.invalid_count ? 'bad' : '', '不合格 ' + r.invalid_count));
+    if (r.duplicates) head.appendChild(el('span', 'warn', '重复 ' + r.duplicates));
+    head.appendChild(el('span', '', '去重后 ' + r.unique));
+    panel.appendChild(head);
+
+    const protos = Object.entries(r.protocols || {});
+    if (protos.length) {
+      const wrap = el('div', 'format-protos');
+      protos.forEach(function (kv) {
+        wrap.appendChild(el('span', '', kv[0] + ' ' + kv[1]));
+      });
+      panel.appendChild(wrap);
+    }
+
+    const failItems = [];
+    (r.parse_fail || []).forEach(function (f) {
+      failItems.push({ count: f.count, text: '无法解析：' + f.reason });
+    });
+    (r.format_fail || []).forEach(function (f) {
+      failItems.push({ count: f.count, text: '格式不合格：' + f.reason });
+    });
+    if (failItems.length) {
+      panel.appendChild(el('div', 'format-sub', '问题分布'));
+      const ul = el('ul', 'format-list');
+      failItems.forEach(function (f) {
+        const li = el('li');
+        li.appendChild(el('span', 'tag', f.count));
+        li.appendChild(document.createTextNode(f.text));
+        ul.appendChild(li);
+      });
+      panel.appendChild(ul);
+    }
+
+    const samples = [];
+    (r.invalid || []).slice(0, 20).forEach(function (it) {
+      samples.push({ text: (it.preview || '') + ' — ' + it.reason });
+    });
+    (r.parse_error_lines || []).slice(0, 20).forEach(function (it) {
+      samples.push({ text: '第 ' + it.line + ' 行 ' + (it.preview || '') + ' — ' + it.reason });
+    });
+    if (samples.length) {
+      panel.appendChild(el('div', 'format-sub', '示例（最多 20 条）'));
+      const ul = el('ul', 'format-list');
+      samples.forEach(function (s) {
+        ul.appendChild(el('li', '', s.text));
+      });
+      panel.appendChild(ul);
+    }
+    if (!failItems.length && !r.invalid_count) {
+      panel.appendChild(el('div', 'format-sub', '✓ 全部符合 v2rayN / Xray 共享链接格式，可直接开始检测'));
+    }
+  }
+
+  async function runFormatCheck() {
+    const text = $('nodeInput').value;
+    if (!text.trim()) { toast('请先粘贴节点 URI', 'warn'); return; }
+    const btn = $('btnFormatCheck');
+    btn.disabled = true;
+    btn.textContent = '检查中…';
+    try {
+      const data = await api('/api/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nodes: text }),
+      });
+      renderFormatReport(data);
+      if (data.invalid_count) toast('格式检查完成：' + data.invalid_count + ' 条格式不合格', 'warn');
+      else toast('格式检查通过：' + data.valid + ' 条合格', 'success');
+    } catch (e) {
+      toast('格式检查失败：' + (e.message || e), 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '格式检查';
+    }
+  }
+
+  // ---------------- 内核管理 ----------------
+  function renderKernels(list) {
+    state.kernels = list || [];
+    const box = $('kernelList');
+    box.innerHTML = '';
+    if (!state.kernels.length) {
+      box.appendChild(el('div', 'empty-block small', '没有读取到内核信息'));
+      return;
+    }
+    state.kernels.forEach(function (k) {
+      const row = el('div', 'kernel-row');
+      const top = el('div', 'kernel-top');
+      top.appendChild(el('span', 'kernel-name', k.label));
+      top.appendChild(el('span', 'kernel-badge ' + (k.installed ? 'on' : 'off'),
+        k.installed ? ('已安装 v' + k.version) : '未安装'));
+      row.appendChild(top);
+
+      const meta = el('div', 'kernel-meta');
+      if (k.installed) {
+        meta.textContent = k.path + ' · ' + formatSize(k.size) + ' · sha256 ' + String(k.sha256 || '').slice(0, 16) + '…';
+      } else {
+        meta.textContent = '点击右侧按钮下载最新版（来自 ' + k.repo + '）';
+      }
+      row.appendChild(meta);
+
+      const protos = el('div', 'kernel-protos');
+      (k.protocols || []).forEach(function (p) { protos.appendChild(el('span', '', p)); });
+      row.appendChild(protos);
+
+      const actions = el('div', 'kernel-actions');
+      const btn = el('button', 'btn primary-ghost small', k.installed ? '更新到最新版' : '下载最新版');
+      btn.disabled = !!(state.kernelDl && state.kernelDl.running) || state.running || state.shutdown;
+      btn.addEventListener('click', function () { startKernelDownload(k.kind); });
+      actions.appendChild(btn);
+      const link = el('a', 'link-btn', 'GitHub');
+      link.href = k.homepage;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      actions.appendChild(link);
+      row.appendChild(actions);
+
+      box.appendChild(row);
+    });
+    updateButtons();
+  }
+
+  async function loadKernels() {
+    try {
+      const data = await api('/api/kernels');
+      renderKernels(data.kernels || []);
+    } catch (e) { /* 轮询会再试 */ }
+  }
+
+  function applyKernelDl(st) {
+    if (!st) return;
+    state.kernelDl = st;
+    const box = $('kernelDl');
+    if (!st.running && !st.phase) { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    box.classList.toggle('error', st.phase === 'error');
+    $('kernelDlText').textContent = st.message || (st.phase === 'done' ? '安装完成' : '准备中…');
+    const pct = Math.max(0, Math.min(100, Number(st.percent) || 0));
+    $('kernelDlPct').textContent = st.phase === 'error' ? '失败' : pct + '%';
+    $('kernelDlBar').style.width = pct + '%';
+    // 按钮可用性跟随下载状态
+    const btns = $('kernelList').querySelectorAll('button');
+    btns.forEach(function (b) { b.disabled = !!st.running || state.running || state.shutdown; });
+  }
+
+  async function pollKernelDownload() {
+    try {
+      const st = await api('/api/kernels/download');
+      if (st && (st.running || st.phase === 'done' || st.phase === 'error')) {
+        const wasRunning = state.kernelDl && state.kernelDl.running;
+        applyKernelDl(st);
+        if (wasRunning && !st.running) {
+          if (st.phase === 'done') {
+            toast('内核安装完成：' + (st.result ? st.result.kind + ' ' + st.result.version : ''), 'success');
+            loadKernels();
+          } else if (st.phase === 'error') {
+            toast('内核安装失败：' + (st.error || ''), 'error', 5000);
+          }
+        }
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  async function startKernelDownload(kind) {
+    if (state.running) { toast('检测进行中，请先停止检测再更新内核', 'warn'); return; }
+    const opts = readOpts();
+    try {
+      const data = await api('/api/kernels/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: kind, version: 'latest', proxy: opts.proxy }),
+      });
+      applyKernelDl(data.task || { running: true, phase: 'meta', percent: 0, message: '正在准备下载…' });
+      toast('开始下载最新版 ' + kind, 'success', 1800);
+    } catch (e) {
+      toast(e.message || '启动下载失败', 'error');
+    }
+  }
+
+  function countLines(text) {
+    return String(text || '').split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#')).length;
+  }
+
+  function updateCounts() {
+    $('nodeCount').textContent = countLines($('nodeInput').value) + ' 个节点';
+    $('urlCount').textContent = countLines($('urlInput').value) + ' 个链接';
+  }
+
+  // ---------------- status ----------------
+  function stageLabel(stage, running) {
+    if (!running) {
+      if (stage === 'done') return '已完成';
+      if (stage === 'error') return '出错';
+      return '空闲';
+    }
+    const map = {
+      starting: '准备中', kernel: '加载内核', L1: '解析校验', L2: 'TCP 探测',
+      L3: 'TLS 握手', L4: '内核验证', L5: '隧道测速', stopping: '停止中',
+    };
+    return map[stage] || '检测中';
+  }
+
+  function updateButtons() {
+    $('btnStart').disabled = state.running || state.starting || state.shutdown;
+    $('btnStop').disabled = !state.running || state.shutdown;
+    const dlRunning = !!(state.kernelDl && state.kernelDl.running);
+    if ($('btnFormatCheck')) $('btnFormatCheck').disabled = state.shutdown;
+    const btns = $('kernelList') ? $('kernelList').querySelectorAll('button') : [];
+    btns.forEach(function (b) { b.disabled = dlRunning || state.running || state.shutdown; });
+  }
+
+  function applyStatus(st) {
+    if (!st) return;
+    state.status = st;
+    const running = !!st.is_running;
+    state.running = running;
+    updateButtons();
+
+    const serverState = $('serverState');
+    if (!state.shutdown) {
+      serverState.classList.remove('offline');
+      serverState.classList.toggle('online', !running);
+      serverState.classList.toggle('running', running);
+      $('serverText').textContent = running ? '检测中' : '服务在线';
+    }
+
+    const pct = Math.max(0, Math.min(100, Number(st.progress) || 0));
+    $('progressBar').style.width = pct + '%';
+    $('progressPct').textContent = pct + '%';
+
+    const pill = $('stagePill');
+    pill.textContent = stageLabel(st.stage, running);
+    pill.className = 'pill' + (running ? ' running' : (st.stage === 'done' ? ' done' : (st.stage === 'error' ? ' error' : '')));
+
+    $('statTotal').textContent = Number(st.total_nodes) || 0;
+    $('statChecked').textContent = Number(st.checked_nodes) || 0;
+    $('statValid').textContent = Number(st.valid_nodes) || 0;
+    $('statInvalid').textContent = Number(st.invalid_nodes) || 0;
+    $('currentNode').textContent = st.stage_detail || st.current_node || '等待开始…';
+    $('kernelInfo').textContent = '内核：' + (st.kernel || '未加载');
+    if (!running) {
+      $('elapsedText').textContent = '耗时 ' + Number(st.elapsed || 0).toFixed(1) + 's';
+    }
+  }
+
+  function setOnline(online) {
+    state.online = online;
+    if (state.shutdown) return;
+    const el = $('serverState');
+    el.classList.toggle('offline', !online);
+    if (!online) {
+      el.classList.remove('online', 'running');
+      $('serverText').textContent = '连接断开';
+    }
+  }
+
+  // ---------------- logs ----------------
+  function appendLog(item) {
+    const box = $('logBox');
+    const line = document.createElement('div');
+    line.className = 'log-line ' + (item.level || 'info');
+    const ts = document.createElement('span');
+    ts.className = 'log-time';
+    ts.textContent = '[' + (item.timestamp || item.time || '') + ']';
+    const msg = document.createElement('span');
+    msg.className = 'log-msg';
+    msg.textContent = item.message || '';
+    line.appendChild(ts);
+    line.appendChild(msg);
+    box.appendChild(line);
+    while (box.children.length > 2000) box.removeChild(box.firstChild);
+  }
+
+  function syncLogs(msgs) {
+    if (!Array.isArray(msgs)) msgs = [];
+    const box = $('logBox');
+    if (state.logCount < 0 || msgs.length < state.logCount) {
+      box.innerHTML = '';
+      state.logCount = 0;
+      if (!msgs.length) {
+        box.innerHTML = '<div class="log-empty">等待开始检测…</div>';
+        $('logCount').textContent = '0 条';
+        return;
+      }
+    }
+    if (msgs.length > state.logCount) {
+      const empty = box.querySelector('.log-empty');
+      if (empty) empty.remove();
+      for (let i = state.logCount; i < msgs.length; i++) appendLog(msgs[i]);
+      state.logCount = msgs.length;
+      $('logCount').textContent = msgs.length + ' 条';
+      if ($('autoScroll').checked) box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  function resetLogView() {
+    $('logBox').innerHTML = '<div class="log-empty">等待开始检测…</div>';
+    state.logCount = -1;
+    $('logCount').textContent = '0 条';
+  }
+
+  // ---------------- results ----------------
+  function renderResult(data) {
+    if (!data || !data.has_result || !data.summary) {
+      $('resultBody').classList.add('hidden');
+      $('resultEmpty').classList.remove('hidden');
+      $('resultMeta').textContent = '';
+      $('parseErrorNote').classList.add('hidden');
+      return;
+    }
+    $('resultEmpty').classList.add('hidden');
+    $('resultBody').classList.remove('hidden');
+
+    $('resultMeta').textContent = (data.generated_at || '') +
+      ' · 耗时 ' + Number(data.elapsed || 0).toFixed(1) + 's' +
+      ' · ' + (data.kernel || '内核未加载');
+
+    const total = Number(data.total) || 0;
+    const s = data.summary || {};
+    const usable = Number(s.kernel_ok) || 0;
+    const rate = total ? (usable * 100 / total).toFixed(1) : '0.0';
+
+    // 未解析行提示（格式不符合 v2ray 链接规范）
+    const note = $('parseErrorNote');
+    const pe = Array.isArray(data.parse_errors) ? data.parse_errors : [];
+    if (pe.length) {
+      const lines = pe.slice(0, 4).map(function (x) { return x.reason + ' × ' + x.count; }).join('；');
+      note.innerHTML = '';
+      const badge = el('span', 'bad', '未解析行 ' + pe.reduce(function (a, b) { return a + (Number(b.count) || 0); }, 0) + ' 条');
+      note.appendChild(el('div', 'format-panel'));
+      const box = note.firstChild;
+      const head = el('div', 'format-head');
+      head.appendChild(badge);
+      head.appendChild(el('span', 'muted', lines));
+      box.appendChild(head);
+      note.classList.remove('hidden');
+      note.firstChild.appendChild(el('div', 'format-sub', '可点输入区的「格式检查」查看每条原因；未解析的行不会进入检测'));
+    } else {
+      note.classList.add('hidden');
+      note.innerHTML = '';
+    }
+
+    const kpis = [
+      { label: '解析节点', value: total, cls: '' },
+      { label: 'TCP 通', value: Number(s.tcp_ok) || 0, cls: '' },
+      { label: 'TLS 通', value: Number(s.tls_ok) || 0, cls: 'warn' },
+      { label: '真实可用', value: usable, cls: 'ok' },
+      { label: '可用率', value: rate + '%', cls: usable ? 'ok' : 'bad' },
+      { label: '验证内核', value: data.kernel || '未启用', cls: 'text', small: true },
+    ];
+    const kpiRow = $('kpiRow');
+    kpiRow.innerHTML = '';
+    kpis.forEach((k) => {
+      const d = document.createElement('div');
+      d.className = 'kpi ' + (k.cls || '');
+      const b = document.createElement('b');
+      if (k.small) b.className = 'small';
+      b.textContent = String(k.value);
+      const sp = document.createElement('span');
+      sp.textContent = k.label;
+      d.appendChild(b);
+      d.appendChild(sp);
+      kpiRow.appendChild(d);
+    });
+
+    const topBody = $('topBody');
+    topBody.innerHTML = '';
+    const top = Array.isArray(data.top) ? data.top : [];
+    if (!top.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 7;
+      td.className = 'table-empty';
+      td.textContent = '没有通过真实内核验证的节点';
+      tr.appendChild(td);
+      topBody.appendChild(tr);
+    } else {
+      top.forEach((n) => {
+        const tr = document.createElement('tr');
+        const cells = [
+          { text: String(n.rank), cls: 'col-rank' },
+          { text: n.label || '', cls: 'col-node', title: (n.address || '') + ':' + (n.port || '') },
+          { text: (n.type || '') + '/' + (n.network || ''), cls: '' },
+          { text: Number(n.score || 0).toFixed(0), cls: 'col-score' },
+          { text: n.latency ? Number(n.latency).toFixed(0) + 'ms' : '—', cls: 'col-lat' },
+          { text: n.jitter ? '±' + Number(n.jitter).toFixed(0) + 'ms' : '—', cls: '' },
+          { text: n.mbps ? Number(n.mbps).toFixed(1) + ' Mbps' : (n.speed_mode === 'rtt' ? 'RTT' : '—'), cls: 'col-speed' },
+        ];
+        cells.forEach((c) => {
+          const td = document.createElement('td');
+          td.textContent = c.text;
+          if (c.cls) td.className = c.cls;
+          if (c.title) td.title = c.title;
+          tr.appendChild(td);
+        });
+        topBody.appendChild(tr);
+      });
+    }
+
+    const failBox = $('failList');
+    failBox.innerHTML = '';
+    const frs = Array.isArray(data.failure_reasons) ? data.failure_reasons : [];
+    if (!frs.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-block small';
+      empty.textContent = '无失败节点';
+      failBox.appendChild(empty);
+    } else {
+      const max = Math.max.apply(null, frs.map((f) => Number(f.count) || 0).concat([1]));
+      frs.forEach((f) => {
+        const row = document.createElement('div');
+        row.className = 'fail-row';
+        const cnt = document.createElement('span');
+        cnt.className = 'fail-count';
+        cnt.textContent = String(f.count);
+        const mid = document.createElement('div');
+        mid.className = 'fail-mid';
+        const label = document.createElement('div');
+        label.className = 'fail-label';
+        label.textContent = f.reason || '未知';
+        const bar = document.createElement('div');
+        bar.className = 'fail-bar';
+        const fill = document.createElement('div');
+        fill.className = 'fail-fill';
+        fill.style.width = Math.max(2, (Number(f.count) || 0) * 100 / max) + '%';
+        bar.appendChild(fill);
+        mid.appendChild(label);
+        mid.appendChild(bar);
+        row.appendChild(cnt);
+        row.appendChild(mid);
+        failBox.appendChild(row);
+      });
+    }
+  }
+
+  async function loadResults() {
+    try {
+      const data = await api('/api/results');
+      renderResult(data);
+    } catch (e) { /* 轮询会再试 */ }
+  }
+
+  // ---------------- files ----------------
+  const KIND_LABEL = { sub: '订阅', valid: '明文', report: '报告', other: '文件' };
+  const KIND_CLASS = { sub: 'blue', valid: 'green', report: 'purple', other: 'gray' };
+
+  function formatSize(bytes) {
+    const b = Number(bytes) || 0;
+    if (b < 1024) return b + ' B';
+    if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+    return (b / 1048576).toFixed(2) + ' MB';
+  }
+
+  function formatTime(iso) {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso || '';
+    return d.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function renderFiles(files) {
+    const box = $('fileList');
+    box.innerHTML = '';
+    $('fileCount').textContent = files.length + ' 个';
+    if (!files.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-block small';
+      empty.textContent = '暂无结果文件';
+      box.appendChild(empty);
+      return;
+    }
+    files.forEach((f) => {
+      const row = document.createElement('div');
+      row.className = 'file-row';
+
+      const badge = document.createElement('span');
+      badge.className = 'file-badge ' + (KIND_CLASS[f.kind] || 'gray');
+      badge.textContent = KIND_LABEL[f.kind] || '文件';
+
+      const info = document.createElement('div');
+      info.className = 'file-info';
+      const name = document.createElement('div');
+      name.className = 'file-name';
+      name.textContent = f.name || '';
+      name.title = f.name || '';
+      const meta = document.createElement('div');
+      meta.className = 'file-meta';
+      meta.textContent = formatSize(f.size) + ' · ' + formatTime(f.modified);
+      info.appendChild(name);
+      info.appendChild(meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'file-actions';
+      if (f.kind === 'valid' || f.kind === 'sub') {
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'btn ghost small';
+        copyBtn.textContent = '复制';
+        copyBtn.addEventListener('click', () => copyFile(f));
+        actions.appendChild(copyBtn);
+      }
+      const dlBtn = document.createElement('button');
+      dlBtn.className = 'btn primary-ghost small';
+      dlBtn.textContent = '下载';
+      dlBtn.addEventListener('click', () => downloadFile(f.name));
+      actions.appendChild(dlBtn);
+
+      row.appendChild(badge);
+      row.appendChild(info);
+      row.appendChild(actions);
+      box.appendChild(row);
+    });
+  }
+
+  async function loadFiles() {
+    try {
+      const files = await api('/api/result_files');
+      renderFiles(Array.isArray(files) ? files : []);
+    } catch (e) { /* 轮询会再试 */ }
+  }
+
+  function downloadFile(name) {
+    const a = document.createElement('a');
+    a.href = '/api/result/' + encodeURIComponent(name);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function copyFile(f) {
+    try {
+      const res = await fetch('/api/result/' + encodeURIComponent(f.name));
+      if (!res.ok) throw new Error('文件读取失败');
+      let text = await res.text();
+      if (f.kind === 'sub') {
+        try {
+          const bin = atob(text.trim());
+          const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+          const decoded = new TextDecoder('utf-8').decode(bytes);
+          if (decoded.indexOf('://') !== -1) text = decoded;
+        } catch (e) { /* 保持原始文本 */ }
+      }
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      toast('已复制到剪贴板', 'success', 1600);
+    } catch (e) {
+      toast('复制失败：' + (e.message || e), 'error');
+    }
+  }
+
+  // ---------------- actions ----------------
+  async function startCheck() {
+    if (state.running) { toast('已有检测任务在运行', 'warn'); return; }
+    if (state.starting) return;
+
+    const opts = readOpts();
+    let endpoint = '/api/check_nodes';
+    let payload;
+
+    if (state.mode === 'nodes') {
+      const nodes = $('nodeInput').value.split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
+      if (!nodes.length) { toast('请先粘贴至少一个节点 URI', 'warn'); return; }
+      payload = Object.assign({ nodes: nodes }, opts);
+    } else {
+      const urls = $('urlInput').value.split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
+      if (!urls.length) { toast('请先填写至少一个订阅链接', 'warn'); return; }
+      endpoint = '/api/check';
+      payload = Object.assign({ urls: urls }, opts);
+    }
+
+    state.starting = true;
+    updateButtons();
+    try {
+      const data = await api(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (data && data.success === false) throw new Error(data.message || '启动失败');
+      resetLogView();
+      state.lastRunning = true;
+      toast('检测已开始', 'success', 1800);
+      pollStatus();
+    } catch (e) {
+      toast(e.message || '启动失败', 'error');
+    } finally {
+      state.starting = false;
+      updateButtons();
+    }
+  }
+
+  async function stopCheck() {
+    try {
+      const data = await api('/api/stop', { method: 'POST' });
+      if (data && data.success === false) toast(data.message || '当前没有运行中的任务', 'warn');
+      else toast((data && data.message) || '正在停止…', 'warn');
+    } catch (e) {
+      toast(e.message || '停止失败', 'error');
+    }
+  }
+
+  async function reloadAfterChange() {
+    try {
+      const st = await api('/api/status');
+      applyStatus(st);
+      syncLogs(st.log_messages || []);
+    } catch (e) { /* ignore */ }
+    await Promise.all([loadResults(), loadFiles()]);
+  }
+
+  async function refreshAll(showToast) {
+    try {
+      await reloadAfterChange();
+      if (showToast) toast('已刷新结果与文件列表', 'success', 1600);
+    } catch (e) {
+      toast('刷新失败：' + (e.message || e), 'error');
+    }
+  }
+
+  async function clearAll() {
+    if (state.running) { toast('检测进行中，请先停止检测再清空', 'warn'); return; }
+    if (!confirm('确定清空所有结果文件、检测结果面板和日志吗？此操作不可恢复。')) return;
+    try {
+      const data = await api('/api/clear_results', { method: 'POST' });
+      if (data && data.success === false) toast(data.message || '清空未完全成功', 'warn');
+      else toast((data && data.message) || '已清空', 'success');
+      renderResult({ has_result: false });
+      resetLogView();
+      await reloadAfterChange();
+    } catch (e) {
+      toast(e.message || '清空失败', 'error');
+    }
+  }
+
+  async function clearLogs() {
+    try {
+      await api('/api/clear_logs', { method: 'POST' });
+      resetLogView();
+      toast('日志已清空', 'success', 1500);
+    } catch (e) {
+      toast('清空日志失败：' + (e.message || e), 'error');
+    }
+  }
+
+  async function shutdownServer() {
+    if (!confirm('确定关闭检测服务吗？\n这会停止本地 Python 服务和正在运行的检测内核。')) return;
+    state.shutdown = true;
+    updateButtons();
+    try { await api('/api/shutdown', { method: 'POST' }); } catch (e) { /* 服务可能已断开 */ }
+    const el = $('serverState');
+    el.classList.remove('online', 'running');
+    el.classList.add('offline');
+    $('serverText').textContent = '服务已关闭';
+    $('shutdownOverlay').classList.remove('hidden');
+  }
+
+  // ---------------- polling & socket ----------------
+  let polling = false;
+  async function pollStatus() {
+    if (polling || state.shutdown) return;
+    polling = true;
+    try {
+      const st = await api('/api/status');
+      setOnline(true);
+      applyStatus(st);
+      syncLogs(st.log_messages || []);
+      if (state.lastRunning === true && st.is_running === false) {
+        await Promise.all([loadResults(), loadFiles()]);
+      }
+      state.lastRunning = st.is_running;
+    } catch (e) {
+      if (!state.shutdown) setOnline(false);
+    } finally {
+      polling = false;
+    }
+  }
+
+  // live elapsed timer
+  setInterval(() => {
+    const st = state.status;
+    if (!st) return;
+    if (st.is_running && st.start_time) {
+      const start = new Date(st.start_time).getTime();
+      if (!isNaN(start)) {
+        const sec = Math.max(0, (Date.now() - start) / 1000);
+        $('elapsedText').textContent = '耗时 ' + sec.toFixed(1) + 's';
+      }
+    }
+  }, 500);
+
+  // socket：仅用于低延迟更新；日志与结果以轮询兜底，避免双通道重复
+  let socket = null;
+  try {
+    if (typeof io === 'function') {
+      socket = io({ transports: ['websocket', 'polling'] });
+      socket.on('connect', () => setOnline(true));
+      socket.on('status', (st) => {
+        if (!state.shutdown && st) applyStatus(st);
+      });
+      socket.on('results', (data) => {
+        renderResult(data);
+        loadFiles();
+      });
+      socket.on('kernel_download', (st) => {
+        const wasRunning = state.kernelDl && state.kernelDl.running;
+        applyKernelDl(st);
+        if (wasRunning && st && !st.running) {
+          if (st.phase === 'done') { toast('内核安装完成', 'success'); loadKernels(); }
+          else if (st.phase === 'error') { toast('内核安装失败：' + (st.error || ''), 'error', 5000); }
+        }
+      });
+    }
+  } catch (e) { /* socket 不可用时纯轮询 */ }
+
+  // ---------------- events ----------------
+  function bindEvents() {
+    $('tabNodes').addEventListener('click', () => setMode('nodes'));
+    $('tabUrls').addEventListener('click', () => setMode('urls'));
+    $('nodeInput').addEventListener('input', updateCounts);
+    $('urlInput').addEventListener('input', updateCounts);
+    $('btnClearNodes').addEventListener('click', () => { $('nodeInput').value = ''; updateCounts(); $('formatPanel').classList.add('hidden'); });
+    $('btnFormatCheck').addEventListener('click', runFormatCheck);
+    $('btnClearUrls').addEventListener('click', () => { $('urlInput').value = ''; updateCounts(); });
+    $('btnStart').addEventListener('click', startCheck);
+    $('btnStop').addEventListener('click', stopCheck);
+    $('btnRefresh').addEventListener('click', () => refreshAll(true));
+    $('btnClearAll').addEventListener('click', clearAll);
+    $('btnClearLogs').addEventListener('click', clearLogs);
+    $('btnShutdown').addEventListener('click', shutdownServer);
+    SETTING_IDS.forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener('change', saveSettings);
+    });
+  }
+
+  loadSettings();
+  bindEvents();
+  setMode('nodes');
+  pollStatus();
+  setInterval(pollStatus, 1500);
+  loadResults();
+  loadFiles();
+  loadKernels();
+  pollKernelDownload();
+  setInterval(pollKernelDownload, 800);
+})();
+</script>
+</body>
+</html>

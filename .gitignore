@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# 本地配置 / 密钥（.env.example 只放占位符）
+.env
+.env.*
+!.env.example
+
+# 内核二进制与运行时产物 —— 含节点凭据或体积过大，绝不提交
+bin/*
+!bin/.gitkeep
+result/
+temp/
+logs/
+*.log
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.bak
+*.old

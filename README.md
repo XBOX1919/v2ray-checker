@@ -1,0 +1,215 @@
+# v2ray-checker 3.0.0 — 真实内核验证版节点检测
+
+> 端口能通 ≠ 节点能用。本工具用 **sing-box / xray 真实代理内核**建隧道，拿到目标站的真实响应才算通过。
+
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
+[![Version](https://img.shields.io/badge/version-3.0.0-blue.svg)](CHANGELOG.md)
+[![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+订阅节点检测工具：输入订阅链接或节点列表，输出**真正能用**的节点并按综合评分排序。
+提供 **Web UI**（浏览器图形界面）与 **CLI**（命令行）两种入口。
+
+---
+
+## 为什么需要它
+
+只做 `TCP 连接 + TLS 握手` 的检测会把「端口开着但根本不能用」的节点误判为有效（实测假阳性率可以到 90% 以上）。
+本工具的判据是：
+
+> 启动真实内核 → 通过节点自己的隧道 → 拿到 `www.gstatic.com/generate_204` 的 HTTP 204 → 并且出口 IP 与本机直连不同。
+
+只有满足上述条件才会被写进结果文件。
+
+## 核心特性
+
+| 特性 | 说明 |
+|---|---|
+| **批量内核验证** | 一个内核实例里放几十个节点的本地 SOCKS 入站，共享同一个进程并发验证；几千个节点从几分钟降到几十秒 |
+| **内核可切换** | 检测设置里可选 `自动 / sing-box / xray`；两者能力互补（xray 支持 XHTTP / kcp，sing-box 协议最全） |
+| **界面一键下载内核** | 「内核管理」卡片直接从 GitHub Releases 下载最新版，校验 SHA-256 并运行 `version` 冒烟验证，失败自动回滚 |
+| **节点数量不设上限** | 取消旧版 3000 个节点的上限；进度回调节流 + 日志防刷屏，上万条粘贴也不会卡住界面 |
+| **格式检查** | 按 v2rayN / Xray 共享链接规范逐行检查，给出协议分布与不合格原因（不泄露凭据） |
+| **协议覆盖全** | VLESS（含 REALITY）、VMess、Trojan、Shadowsocks（含插件）、Hysteria、Hysteria2、TUIC、WireGuard、AnyTLS、ShadowTLS、SOCKS、HTTP；SSR 可识别并明确提示内核不支持 |
+| **导出真实可用** | 导出的 URI 主体与通过验证的原始输入逐字节一致（只替换 `#备注+评分`）；写入前做 base64 自检 |
+| **安全默认** | 只监听 `127.0.0.1`；下载接口防目录穿越；CSP / nosniff / 同源 Socket.IO；关闭服务只回收本工具启动的内核 |
+| **资源回收** | 内核进程登记 + finally 回收 + 临时目录重试删除，检测完不留垃圾目录、不残留进程 |
+
+## 协议支持矩阵
+
+| 协议 | sing-box | xray | 说明 |
+|---|:---:|:---:|---|
+| VLESS（TCP / WS / gRPC / HTTP(H2) / HTTPUpgrade / QUIC） | ✅ | ✅（H2 映射为 XHTTP） | 支持 REALITY（`pbk`/`sid`/`fp`）与 `flow=xtls-rprx-vision` |
+| VLESS + XHTTP / Splithttp | ❌ | ✅ | sing-box 不支持 xhttp，会提示切换 xray |
+| VLESS + kcp | ❌ | ✅ | 仅 xray |
+| VMess / Trojan | ✅ | ✅ | |
+| Shadowsocks（AEAD、2022、v2ray-plugin / obfs-local） | ✅ | ✅ | |
+| Hysteria（v1）/ Hysteria2 / TUIC | ✅ | ❌ | 这三个只有 sing-box 能验证 |
+| AnyTLS / ShadowTLS(v3) | ✅ | ❌ | 同上 |
+| WireGuard（URI） | ✅ | ✅ | 纯 UDP，跳过 TCP 预筛直接进内核验证 |
+| SOCKS5 / HTTP(S) 代理 | ✅ | ✅ | |
+| ShadowsocksR（ssr://） | ❌ | ❌ | 可解析并在格式检查里提示「内核不支持」 |
+
+> 能力矩阵定义在 `src/v2ray_checker/kernels.py`，所选内核不支持某节点时会给出明确原因（例如「sing-box 内核不支持 xhttp 传输（可切换 xray 内核）」）。
+
+## 快速开始
+
+### 方式一：Windows 一键启动（推荐）
+
+```bat
+:: 首次：安装依赖（二选一）
+uv sync                 :: 推荐
+pip install -e .        :: 或用 pip
+
+:: 启动（后台独立进程 + 自动打开浏览器）
+start.bat
+
+:: 停止
+stop.bat
+```
+
+- 访问地址：<http://localhost:5000>
+- 首次使用请到界面左下角 **内核管理** → 点击 `sing-box` 的「下载最新版」（也可以同时下载 xray 备用）。
+- 若 `.venv` 不存在，`start.bat` 会提示先执行 `uv sync`。
+
+### 方式二：命令行直接运行
+
+```bash
+uv sync
+uv run python -m v2ray_checker          # 前台启动 Web 服务
+uv run python -m v2ray_checker.cli --help
+```
+
+Linux / macOS 没有 `.bat` 脚本，直接 `python -m v2ray_checker` 启动即可；内核下载同样支持 Linux / macOS 对应平台的发布包。
+
+## 使用说明
+
+### Web 界面
+
+1. **检测输入**：两种模式
+   - `节点列表`：每行一个节点 URI（支持上万行，无数量上限）
+   - `订阅链接`：每行一个 http/https 订阅地址（拉取订阅需要本机有可用代理，或填 `none` 直连境内可达的源）
+2. **格式检查**：粘贴后点「格式检查」，立即看到总行数、可解析数、格式合格数、重复数、协议分布以及不合格原因（例如 `VLESS uuid 格式非法`、`REALITY 缺少 pbk 公钥`、`SS 加密方式不受支持`）。
+3. **检测设置**：验证内核（可切换）、并发数、内核超时、批量验证节点数、隧道测速等，修改后自动保存到浏览器。
+4. **开始检测**：实时进度条、阶段（L1 解析 / L2 TCP / L3 TLS / L4 内核验证 / L5 测速）、日志和统计。
+5. **检测结果**：可用率、TOP 节点排行、失败原因分布、未解析行提示。
+6. **结果文件**：
+   - `sub_*.txt`：base64 编码的 v2rayN 订阅（复制时自动解码为明文）
+   - `valid_*.txt`：明文 URI 列表（备注里带评分 / 延迟 / 抖动 / 速度）
+   - `report_*.json`：完整结构化报告（包含所有节点的阶段与原因）
+7. **内核管理**：查看已安装内核版本、协议支持；一键下载 / 更新最新内核（进度实时显示）。
+
+### 内核切换
+
+在「检测设置 → 验证内核」里选择：
+
+- `自动`：sing-box 优先，没有则用 xray
+- `sing-box`：协议最全（Anytls / Hysteria / Hysteria2 / TUIC / ShadowTLS…）
+- `xray`：支持 sing-box 不支持的 `xhttp` / `kcp` 传输；对 VLESS / VMess / Trojan / SS / WireGuard 同样适用
+
+> 如果在「自动」模式下两个内核都没有安装，会提示并回退到「仅 TCP+TLS」模式（结果含假阳性，仅供参考）。
+> 明确选择了某个内核但未安装时，任务会直接报错提示去下载，不会悄悄换内核。
+
+### 导出文件为什么是真实有效的？
+
+- 只导出**通过内核端到端验证**的节点；
+- 导出的 URI 只替换 `#fragment`（原始备注 + 评分标签），**URI 主体与验证时输入的原始 URI 逐字节一致**——REALITY 的 `pbk/sid/fp`、WireGuard 的私钥/公钥/address/mtu、SS 插件参数等都不会丢；
+- 写入 `sub_*.txt` 前自检 `base64(valid 明文) == sub 内容`，不一致就不写出坏文件。
+
+## CLI 用法
+
+```bash
+# 从订阅链接（--proxy 填本地代理端口，none 表示直连）
+python -m v2ray_checker.cli --url "https://example.com/sub?token=..." --proxy http://127.0.0.1:10808
+
+# 从文件 / 标准输入（不需要任何代理）
+python -m v2ray_checker.cli --file nodes.txt --speed
+python -m v2ray_checker.cli --paste < nodes.txt
+
+# 选择内核 / 调整批量
+python -m v2ray_checker.cli --file nodes.txt --kernel xray --batch-size 24 --workers 30
+```
+
+常用选项：`--kernel auto|sing-box|xray`、`--no-kernel`（只跑到 L3，快但有假阳性）、`--speed`、`--top N`、`--speed-seconds`、`--workers`、`--kernel-timeout`、`--batch-size`、`--out result`、`--json report.json`、`--proxy`。
+
+## 节点 URI 格式
+
+每行一个 v2rayN / Xray 共享链接，例如：
+
+```text
+vless://uuid@host:443?encryption=none&security=reality&sni=www.apple.com&fp=chrome&pbk=<43位公钥>&sid=abcd&type=tcp&flow=xtls-rprx-vision#我的节点
+vmess://<base64 JSON>
+trojan://password@host:443?sni=host&type=ws&path=/ws#trojan
+ss://<base64(method:password)>@host:8388#ss
+hysteria2://password@host:443?sni=host&insecure=1#hy2
+tuic://uuid:password@host:443?sni=host&alpn=h3#tuic
+wireguard://<private_key>@host:903?publickey=<公钥>&address=172.16.0.2/32&mtu=1280#wg
+socks5://user:pass@host:1080#socks
+http://user:pass@host:8080#http
+```
+
+也支持粘贴整段 base64 订阅内容、v2rayN / sing-box JSON 配置片段（`outbounds`）。
+
+## 项目结构
+
+```text
+v2ray-checker/
+├── start.bat / stop.bat          Windows 启停脚本
+├── pyproject.toml               打包与依赖（uv / pip 均可）
+├── CHANGELOG.md / LICENSE
+├── docs/DEVELOPMENT.md          开发者文档（架构、测试、扩展协议）
+├── src/v2ray_checker/
+│   ├── __main__.py              python -m v2ray_checker → Web 服务
+│   ├── config.py                路径与全局配置
+│   ├── pipeline.py              NodeSpec 数据模型 / 格式校验 / 评分 / 导出
+│   ├── parsing.py               URI、base64、JSON 订阅解析 + 格式检查
+│   ├── netutil.py               代理感知的 HTTP 拉取
+│   ├── kernels.py               内核探测 / 能力矩阵 / 下载安装 / 切换
+│   ├── kernel_probe.py          sing-box / xray 配置生成、批量端到端验证、测速
+│   ├── concurrency.py           eventlet 绿线程 / 线程池并发适配
+│   ├── funnel.py                五级漏斗编排
+│   ├── cli.py                   命令行入口
+│   ├── web.py                   Flask + Socket.IO Web 服务
+│   ├── launcher.py / wait_port.py  后台启动与端口探测
+│   ├── templates/index.html     Web 界面
+│   └── static/js/socket.io.min.js
+├── tests/                       单元测试（unittest）
+└── bin/                         内核放置目录（已 gitignore，可由界面下载）
+```
+
+## 配置（环境变量）
+
+见 `.env.example`：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `V2CHECKER_HOST` | `127.0.0.1` | 监听地址，改为 `0.0.0.0` 会暴露到局域网 |
+| `V2CHECKER_PORT` | `5000` | 监听端口 |
+| `V2CHECKER_SECRET_KEY` | 随机生成 | Flask 会话密钥（本项目不依赖 session） |
+| `V2CHECKER_BIN_DIR` / `RESULT_DIR` / `TEMP_DIR` / `LOG_DIR` | 项目根下对应目录 | 自定义目录 |
+
+## 开发与测试
+
+```bash
+uv sync
+PYTHONPATH=src python -m unittest discover -s tests -v
+```
+
+- CI 在 Ubuntu 与 Windows 上运行同一套测试（GitHub Actions，见 `.github/workflows/ci.yml`）。
+- 更详细的架构说明、批量验证原理与「如何新增一个协议」见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+
+## 安全与隐私
+
+- 服务默认只监听 `127.0.0.1`，并带 CSP / `X-Content-Type-Options` / `X-Frame-Options` 等响应头；
+- 检测时使用的内核临时配置放在 `temp/`（已 gitignore），日志与结果目录同样不会进版本库；
+- 下载内核只允许 GitHub 官方域名（`github.com` / `api.github.com` / `objects.githubusercontent.com` 等），
+  校验 SHA-256（若发布 API 提供 digest），解压时只取白名单文件（防 Zip Slip），安装失败自动回滚；
+- 日志与格式检查结果里的 URI 会脱敏（`vless://***@host:port`），不显示 uuid / 密码 / 订阅 token；
+- 关闭服务或安装内核时只结束本工具自己登记的进程（PID 级），不会误杀你本机的 v2rayN / Clash。
+
+## 免责声明
+
+本项目仅用于自查自用的节点可用性验证，不提供任何节点，也不用于对外提供服务。请遵守所在地法律法规。
+
+## License
+
+[MIT](LICENSE)

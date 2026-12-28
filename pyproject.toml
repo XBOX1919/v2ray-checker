@@ -1,0 +1,28 @@
+[project]
+name = "v2ray-checker"
+version = "3.0.0"
+description = "订阅节点真实内核端到端检测工具：五级漏斗 + sing-box / xray 批量验证 + 评分排序（Web UI + CLI）"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "taylormao", email = "50844848+taylormao@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "eventlet==0.36.1",
+    "flask==2.3.3",
+    "flask-socketio==5.3.4",
+]
+
+[project.urls]
+Homepage = "https://github.com/taylormao/v2ray-checker"
+Repository = "https://github.com/taylormao/v2ray-checker"
+Issues = "https://github.com/taylormao/v2ray-checker/issues"
+
+[project.scripts]
+v2ray-checker = "v2ray_checker.cli:main"
+v2ray-checker-web = "v2ray_checker.web:main"
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.13.0"]
+build-backend = "uv_build"
